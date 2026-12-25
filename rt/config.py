@@ -2,6 +2,9 @@
 
 Why they are kept apart: settings are ordinary preferences in a file the user can read. API
 keys are secrets, so they go in Windows Credential Manager and never in a file.
+
+Two helpers live here because the notebook needs them too: one_line() refuses text with hidden
+characters, and replace_file() saves a file so that it is never half written.
 """
 
 import os

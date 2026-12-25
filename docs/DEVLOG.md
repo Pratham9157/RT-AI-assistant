@@ -644,3 +644,27 @@ problems. All ten are fixed or, where that is not possible, listed under "Accept
   pictures off, RT said so in 2 of 2 tries.
 - **Not solved:** in the eighth try RT said "I am looking at the picture" in Hindi and then did not look.
   The instructions forbid this, but a small model sometimes does it anyway. Asking again helps.
+
+## 33. The promises were compared with the code, and the installer was tried: 2026-12-26 03:35
+
+The quality-keeper read every sentence of the documents beside the code. It also broke 85 rules of RT one
+at a time in a copy, to see whether a test notices. No promised feature was missing.
+
+| File, in order | What changed | Why |
+|---|---|---|
+| `install.ps1` | The question when removing RT also names notes and reminders | "Yes" deletes them too, and the question did not say so |
+| `ui/src/demo.ts` | The demo asks before the picture and the note, and its answers fit a "No" as well | The real RT asks there. After a "No", the demo said that the file was deleted |
+| `ui/src/components/NotebookScreen.tsx` | Says that Settings can open RT when Windows starts | Reminders ring only while RT is open |
+| `ui/package.json`, `ui/package-lock.json` | No version number any more | Nothing used it, and it was already out of date. The version is only in `pyproject.toml` |
+| `rt/notebook.py`, `rt/tools/memory.py`, `rt/safety.py`, `rt/config.py`, `ui/src/events.ts` | Comments that were no longer right | |
+| `tests/` | Tests for rules that could be broken without a failing test, such as the repeated text after deleting | |
+| `ui/screenshots/` | 4 pictures of the Notebook taken again | |
+
+- **Tried on a test copy** named "RT test", made from exactly the files that Git knows, in a folder with a
+  Gujarati name. Installing took 99 seconds with the libraries already downloaded, updating 9 and
+  removing 3. Nothing was left behind, and the data of the real RT did not change. The installed copy
+  started with an invisible window, and its reminder rang 0.4 seconds late.
+- **Going back to version 1:** it reads the settings of version 2. But as soon as a setting is changed
+  there, the routines are lost, because version 1 does not know them. Notes and reminders stay, because
+  they are in their own file.
+- **Not checked:** installing over a real version 1, a real start of Windows, and a PC without Python.

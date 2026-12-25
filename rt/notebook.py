@@ -3,8 +3,8 @@
 Why this exists: the conversation is forgotten after a few requests, so anything that must last is
 kept here. It is one readable file on this PC, outside the project folder like the settings.
 
-Why it is not in rt/tools/: the window and the clock use it too. The AI only reaches it through the
-actions in rt/tools/memory.py, which pass the safety gate.
+Why it is not in rt/tools/: the window and the clock use it too. The AI can change it only through
+the actions in rt/tools/memory.py, which pass the safety gate. It reads it through rt/brain/context.py.
 """
 
 import threading
@@ -19,7 +19,7 @@ from pydantic import BaseModel, NaiveDatetime, StringConstraints, ValidationErro
 from rt.config import SETTINGS_FILE, replace_file
 
 NOTEBOOK_FILE = SETTINGS_FILE.with_name("notebook.json")
-# Every request takes all notes along, so their number and length must stay small.
+# Every request takes the notes along, or the newest that fit, so they must stay few and short.
 MAX_NOTES = 40
 MAX_REMINDERS = 50
 SNOOZE = timedelta(minutes=10)

@@ -1,7 +1,7 @@
 """Memory actions: notes that RT keeps for the user, and reminders.
 
 How it works: everything is stored in rt/notebook.py. The actions here are the only way in which the
-AI reaches it, so every change passes the safety gate.
+AI can change it, so every change passes the safety gate.
 
 Safety, on top of the safety gate:
 - A note or reminder is named by its text and never guessed. Something similar may be another one.

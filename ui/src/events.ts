@@ -84,7 +84,7 @@ export interface Settings {
   voice: 'female' | 'male' // Which one speaks, in every language.
   language: 'auto' | 'hi' | 'gu' | 'en'
   routines: Routine[] // At most 10.
-  pictures_enabled: boolean // Whether RT may send a picture of a window to the AI.
+  pictures_enabled: boolean // Whether RT may send a picture of a window to an AI. It still asks each time.
   start_with_windows: boolean
 }
 

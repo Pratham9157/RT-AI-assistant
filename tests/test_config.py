@@ -91,6 +91,19 @@ def test_ordinary_routines_are_fine():
         assert Routine(name=text, steps=f"{text}\n{text}").name == text
 
 
+def test_routines_stay_few_and_short():
+    """The AI gets them with every request, and small models have little room."""
+    ten = [Routine(name="n" * 40, steps="s" * 400)] * 10
+    assert len(Settings(routines=ten).routines) == 10
+    for wrong in (
+        lambda: Settings(routines=[*ten, ten[0]]),
+        lambda: Routine(name="n" * 41, steps="s"),
+        lambda: Routine(name="n", steps="s" * 401),
+    ):
+        with pytest.raises(ValidationError):
+            wrong()
+
+
 def test_no_setting_could_hold_a_key():
     """Keys belong in Windows Credential Manager, so no setting may be named like one."""
     assert not [name for name in Settings.model_fields if "key" in name or "token" in name]

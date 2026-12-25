@@ -251,6 +251,16 @@ def test_the_same_reminder_twice_is_removed_twice(book):
     assert book.reminders == []
 
 
+def test_what_was_deleted_is_repeated_in_full(book):
+    """These two do not ask first, so the user must be able to notice a mistake and put it right."""
+    memory.remember("The car is on level 3")
+    memory.set_reminder("Tea", at="2026-12-26 10:00", repeat="daily")
+    line = memory.list_reminders().split("\n")[0]
+    assert "The car is on level 3" in memory.forget("The car is on level 3")
+    assert line in memory.remove_reminder("Tea")
+    assert book.notes == book.reminders == []
+
+
 # ---------- Done with a reminder that rang ----------
 
 

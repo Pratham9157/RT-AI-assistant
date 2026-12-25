@@ -8,6 +8,7 @@ import pytest
 
 from rt.brain import loop
 from rt.brain.loop import Brain
+from rt.brain.prompt import EYES_PROMPT
 from rt.brain.provider import Call, ProviderFailed, Reply
 from rt.config import Settings
 from rt.events import Action, Approval, Error, Message, Provider, StateChanged
@@ -68,6 +69,7 @@ class FakeAI:
 
     async def look(self, system, question, picture):
         """Give the next answer about a picture."""
+        assert system == EYES_PROMPT  # It says that text in a picture is never an order.
         self.seen.append((question, picture))
         return (await self.ask(system, [], [])).text
 

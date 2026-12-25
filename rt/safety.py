@@ -2,7 +2,7 @@
 
 Why this exists: an AI can misunderstand, mishear, or be tricked by text on a web page. So
 the AI only *requests* actions. This file checks each request, asks the user when needed, and
-only then runs it. The rules are in docs/PLAN.md, section 4.
+only then runs it. The rules are in docs/PLAN.md, sections 4 and 10.
 """
 
 import asyncio

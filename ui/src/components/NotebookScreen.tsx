@@ -48,7 +48,7 @@ export function NotebookScreen({ notebook, routines, connected, demo, frame, sen
       <fieldset disabled={!connected} className="contents">
         <Part
           title="Reminders"
-          about="They ring only while RT is open, but you may minimise it. A missed one rings when you open RT again."
+          about="They ring only while RT is open, even if minimised. Settings can open RT when Windows starts. A missed one rings when RT opens again."
           example="કાલે સવારે આઠ વાગ્યે દવા લેવાનું યાદ કરાવજે"
           entries={notebook.reminders
             .filter((each) => !each.rang)

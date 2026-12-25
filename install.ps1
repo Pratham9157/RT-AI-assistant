@@ -7,7 +7,7 @@ Installs RT for the current user, or removes it. It changes nothing for other us
     -Name "RT test"           uses another name, to try this file beside a real copy of RT
 
 What it creates: the program in %LOCALAPPDATA%\Programs, a shortcut in the Start menu, and an entry in
-the list of installed apps. RT itself keeps its settings in %APPDATA%\RT and its speech models in
+the list of installed apps. RT itself keeps its settings and notes in %APPDATA%\RT and its speech models in
 %LOCALAPPDATA%\RT. If the user lets RT open with Windows, RT makes one more shortcut, in the Startup
 folder. Updating keeps it, and removing RT deletes it.
 
@@ -198,7 +198,7 @@ function Remove-FromStartup([string]$File) {
 function Uninstall-RT {
     Assert-OurFolder
     $data = "$env:APPDATA\RT", "$env:LOCALAPPDATA\RT"
-    $question = "Also delete your settings, wake words, API keys and speech models?`n" +
+    $question = "Also delete your settings, notes, reminders, wake words, API keys and speech models?`n" +
         "This deletes the folders $($data -join ' and ') and RT's keys in Credential Manager."
     # A test copy under another name shares this data with the real RT, so it must not delete it.
     if ($Name -eq 'RT assistant' -and (Confirm-Choice $question)) {

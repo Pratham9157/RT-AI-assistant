@@ -72,7 +72,7 @@ export function startDemo(listener: Listener, kind: string): Link {
       onEvent({ ...action, status, result })
       await wait(0.9)
     }
-    /** Ask first. If the viewer does not answer, the demo answers by itself after some seconds. */
+    /** Ask first, and return the answer. Without one, the demo answers by itself after some seconds. */
     const ask = async (tool: string, args: Args, reason: Approval['reason'], result: string, usual: boolean, patience = 7) => {
       const id = `demo-${++ids}`
       be('asking')
@@ -86,6 +86,7 @@ export function startDemo(listener: Listener, kind: string): Link {
       onEvent({ type: 'approval_closed', id, approved })
       if (approved) await act(tool, args, result, 'done', id)
       else onEvent({ type: 'action', id, tool, args, status: 'denied', result: '' })
+      return approved
     }
 
     try {
@@ -108,35 +109,43 @@ export function startDemo(listener: Listener, kind: string): Link {
           note: 'Claude Code reached its limit, so Gemini is continuing.',
         })
         await act('find_files', { name: 'रिपोर्ट' }, 'Found 1 file: रिपोर्ट मसौदा 2.docx')
-        await ask(
+        const deleted = await ask(
           'delete_file',
           { path: 'C:\\Users\\Demo\\Documents\\रिपोर्ट मसौदा 2.docx' },
           'risky',
           'Moved to the Recycle Bin.',
           true,
         )
-        await reply('हो गया। पुरानी रिपोर्ट अब रीसायकल बिन में है।')
+        await reply(deleted ? 'हो गया। पुरानी रिपोर्ट अब रीसायकल बिन में है।' : 'ठीक है, मैंने कुछ नहीं हटाया।')
 
         // English: a web page fails once, then RT has read outside text and must ask.
         await hear('Read the recipe on example.com and save it on my Desktop')
         await act('read_web_page', { url: 'https://example.com/recipe' }, 'The page took too long to answer.', 'failed')
         onEvent({ type: 'error', text: 'example.com did not answer. RT is trying once more.' })
         await act('read_web_page', { url: 'https://example.com/recipe' }, 'Read 420 words about lemon rice.')
-        await ask(
+        const saved = await ask(
           'create_file',
           { path: 'C:\\Users\\Demo\\Desktop\\lemon rice.txt', content: 'Lemon rice\n\n1. Cook the rice.\n2. Add lemon.' },
           'after_untrusted_text',
           'Saved.',
           false,
         )
-        await reply('The recipe is lemon rice. I did not save it, because the answer was no.')
+        await reply(
+          saved
+            ? 'The recipe for lemon rice is on your Desktop.'
+            : 'The recipe is lemon rice. I did not save it, because the answer was no.',
+        )
 
-        // Hindi: look at a picture, and remember something.
+        // Hindi: look at a picture, and remember something. RT asks before each picture, and then also before
+        // the note, because a picture can contain text from others.
         await hear('इस फ़ोटो में गाड़ी कहाँ खड़ी है? याद रखना।')
-        await act('look_at_window', { name: 'photos', question: 'Where is the car parked?' }, 'The sign says level 3.')
-        await act('remember', { text: 'गाड़ी लेवल 3 पर खड़ी है' }, 'RT will remember it.')
-        notebook.remember('गाड़ी लेवल 3 पर खड़ी है')
-        await reply('गाड़ी लेवल 3 पर खड़ी है। यह याद रहेगा।')
+        const picture = { name: 'IMG_2041.jpg', app: 'photos', question: 'Where is the car parked?' }
+        if (await ask('look_at_window', picture, 'risky', 'The sign says level 3.', true)) {
+          const car = 'गाड़ी लेवल 3 पर खड़ी है'
+          const kept = await ask('remember', { text: car }, 'after_untrusted_text', 'RT will remember it.', true)
+          if (kept) notebook.remember(car)
+          await reply(kept ? `${car}। यह याद रहेगा।` : `${car}। मैंने इसे नोट नहीं किया।`)
+        } else await reply('ठीक है, मैंने फ़ोटो नहीं देखी।')
 
         // Gujarati: a reminder. In the demo, two minutes pass quickly.
         await hear('બે મિનિટ પછી ચા ઉતારવાનું યાદ કરાવજે')
