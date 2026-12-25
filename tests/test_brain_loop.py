@@ -364,6 +364,36 @@ def test_states_are_only_the_ones_the_brain_owns(ran):
     assert {e.state for e in events if isinstance(e, StateChanged)} == {"thinking", "acting"}
 
 
+@pytest.mark.parametrize("on", [True, False])
+def test_pictures_are_only_offered_when_they_are_on(monkeypatch, ran, on):
+    """Otherwise a refused try would make RT cautious, and it would then ask about harmless actions.
+
+    The instructions must say the same. An AI that had to find it out by itself was often wrong.
+    """
+
+    @tool(Risk.RISKY)
+    def look_at_window():
+        """Look."""
+
+    ai = FakeAI()
+    offered, told = [], []
+
+    async def ask(system, messages, tools):
+        """Record what the AI is told and offered."""
+        told.append(system)
+        offered.extend(tools)
+        return say("ok")
+
+    monkeypatch.setattr(ai, "ask", ask)
+
+    brain, _ = make({"gemini": ai})
+    brain._settings.pictures_enabled = on
+    asyncio.run(brain.handle("hi"))
+    assert ("look_at_window" in [each.name for each in offered]) == on and len(offered) > 3
+    assert ("You can see pictures" in told[0]) == on
+    assert ("in Settings turns it on" in told[0]) != on
+
+
 def test_the_first_ai_that_can_see_looks_at_a_picture(ran):
     """RT keeps to the user's order, skips what may not be used, and moves on when an AI cannot answer."""
     claude, blind, second = (
@@ -373,7 +403,9 @@ def test_the_first_ai_that_can_see_looks_at_a_picture(ran):
     )
     brain, events = make({"claude_code": claude, "ollama": blind, "gemini": second, "groq": FakeAI()})
     brain._settings.claude_code_enabled = False
-    assert asyncio.run(brain.look(b"picture", "What is this?")) == "A cat."
+    # The user learns who got the picture, also those that did not answer.
+    answer = "Ollama has no model that can see. Gemini saw: A cat."
+    assert asyncio.run(brain.look(b"picture", "What is this?")) == answer
     assert claude.seen == [] and blind.seen[0] == second.seen[0] == ("What is this?", b"picture")
     # It is a question on the side. The conversation does not change, so the picture is never sent again.
     assert brain._past == [] and events == []

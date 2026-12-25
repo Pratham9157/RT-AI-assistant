@@ -5,12 +5,13 @@ keys are secrets, so they go in Windows Credential Manager and never in a file.
 """
 
 import os
+import re
 import time
 from pathlib import Path
 from typing import Annotated, Literal
 
 import keyring
-from pydantic import BaseModel, Field, StringConstraints, ValidationError
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints, ValidationError
 
 ProviderName = Literal["claude_code", "gemini", "groq", "xai", "ollama"]
 
@@ -21,6 +22,33 @@ WakeWord = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1,
 KEYRING_SERVICE = "RT assistant"  # The name shown in Windows Credential Manager.
 
 
+# Characters that nobody can see, although Python calls them printable: fillers, and marks that only
+# choose the shape of the letter before them. Many emoji need one U+FE0F, so only a row of them counts.
+UNSEEN = re.compile(
+    "[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\uffa0\ufe00-\ufe0e\U000e0100-\U000e01ef]"
+    "|[\u200c\u200d\ufe0f]{3}"
+)
+
+
+def one_line(text: str) -> str:
+    """Accept only text that the user can see completely. Settings, notes and actions all use this.
+
+    Line breaks and tabs act like a key press in many apps. Other invisible characters could hide an
+    order for the AI in a harmless sentence, for example one that was copied from a website.
+    """
+    # Hindi and Gujarati spelling needs two invisible letters that Python calls unprintable.
+    if UNSEEN.search(text) or not text.replace("\u200c", "").replace("\u200d", "").isprintable():
+        raise ValueError("Use one line of ordinary text, without hidden characters.")
+    return text
+
+
+def _visible_lines(text: str) -> str:
+    """Accept several lines, each of them without anything hidden."""
+    for line in text.split("\n"):
+        one_line(line)
+    return text
+
+
 class Routine(BaseModel):
     """Several things the user wants with one short phrase, such as "good night".
 
@@ -28,8 +56,14 @@ class Routine(BaseModel):
     is a standing order. Its steps pass the safety gate like any other request.
     """
 
-    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
-    steps: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=400)]
+    name: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40), AfterValidator(one_line)
+    ]
+    steps: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=1, max_length=400),
+        AfterValidator(_visible_lines),
+    ]
 
 
 class Settings(BaseModel):
@@ -52,8 +86,8 @@ class Settings(BaseModel):
     language: Literal["auto", "hi", "gu", "en"] = "auto"
     # Every request takes these along, so there cannot be many.
     routines: list[Routine] = Field(default=[], max_length=10)
-    # Off by default. When it is on, RT may send a picture of one window to the AI, for windows that
-    # cannot be read as text. A picture can show more than the user thinks of.
+    # Off by default. When it is on, RT may send a picture of a window to an AI, for windows that cannot
+    # be read as text. It still asks each time.
     pictures_enabled: bool = False
     # Off by default. Reminders only ring while RT is open, so some users want it to open by itself.
     start_with_windows: bool = False

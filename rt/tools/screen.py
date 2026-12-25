@@ -11,8 +11,9 @@ Safety, on top of the safety gate:
   shows the real window, app and website. After the yes, RT uses that same thing or nothing.
 - Enter can send a message or run a command, so RT presses it only if the box then holds exactly
   the approved text.
-- A picture can show more than the user thinks of. RT takes one only if the user allowed it in Settings,
-  of one window, and not while a password box is visible in it.
+- A picture can show more than the user thinks of, and what was sent cannot be taken back. RT takes one
+  only if the user allowed pictures in Settings, and asks each time with the real window in the question.
+  It never does so while Windows sees a password box there.
 """
 
 import asyncio
@@ -29,9 +30,9 @@ import comtypes
 import comtypes.client
 from pydantic import AfterValidator, Field
 
-from rt.config import Settings
+from rt.config import Settings, one_line
 from rt.tools import system
-from rt.tools.registry import Risk, one_line, tool
+from rt.tools.registry import Risk, tool
 
 MAX_CONTROLS = 200  # More would cost a lot of AI quota. The user can scroll to see the rest.
 MAX_LETTERS = 8_000
@@ -655,7 +656,7 @@ def _take_picture(before: system.Window) -> bytes:
     return system.window_picture(now)
 
 
-@tool(Risk.CHANGES, untrusted_output=True, aim=_aim_to_look)
+@tool(Risk.RISKY, untrusted_output=True, aim=_aim_to_look)
 async def look_at_window(
     question: Annotated[str, Field(min_length=1, max_length=500, description="What to find out")],
     target: Subject,

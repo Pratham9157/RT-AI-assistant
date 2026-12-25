@@ -187,9 +187,10 @@ function Install-RT {
 # Every copy of RT uses the same name for it: see start_with_windows in rt/setup.py.
 function Remove-FromStartup([string]$File) {
     if (-not (Test-Path -LiteralPath $File)) { return }
+    # A damaged shortcut has no target, so it is left alone. It must not stop the removal of RT halfway.
     # Not WScript.Shell, because it misreads folder names in Hindi or Gujarati.
     $place = (New-Object -ComObject Shell.Application).NameSpace((Split-Path $File))
-    $target = $place.ParseName((Split-Path $File -Leaf)).GetLink.Path
+    try { $target = $place.ParseName((Split-Path $File -Leaf)).GetLink.Path } catch { return }
     if ($target -eq "$folder\Scripts\pythonw.exe") { Remove-Item -LiteralPath $File }
 }
 

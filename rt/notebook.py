@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, StringConstraints, ValidationError
+from pydantic import BaseModel, NaiveDatetime, StringConstraints, ValidationError
 
 from rt.config import SETTINGS_FILE, replace_file
 
@@ -42,7 +42,8 @@ class Reminder(BaseModel):
     text: KeptText
     # The time on this PC's clock, without a time zone. "Every day at 8" then stays at 8 when the
     # user travels or the clocks change.
-    at: datetime
+    # A time with a zone cannot be compared with that clock, so it is refused.
+    at: NaiveDatetime
     repeat: Repeat = "never"
     rang: bool = False  # True from the moment it rang until the user is done with it.
 

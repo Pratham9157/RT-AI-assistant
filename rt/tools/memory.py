@@ -14,9 +14,10 @@ from typing import Annotated
 
 from pydantic import AfterValidator, Field
 
+from rt.config import one_line
 from rt.notebook import KeptText, Notebook, Reminder, Repeat
 from rt.safety import _plain
-from rt.tools.registry import Risk, one_line, tool
+from rt.tools.registry import Risk, tool
 
 # Set when RT starts. The window and the clock use the same notebook.
 notebook: Notebook | None = None
@@ -64,7 +65,7 @@ def forget(text: Wanted) -> str:
     if len(found) > 1:
         raise LookupError(f"Several notes match. Give one exactly: {' | '.join(note.text for note in found)}")
     book.forget(found[0].id)
-    return "RT forgot it."
+    return f"RT forgot this: {found[0].text}"  # Complete, so a mistake can be put right.
 
 
 # ---------- Reminders ----------
@@ -173,4 +174,5 @@ list_reminders. If it rang and the user is only done with it, use reminder_done.
     for each in found:
         book.remove(each.id)
         book.remove(f"{each.id}-rang")  # The copy of a repeating one. Does nothing if there is none.
-    return "Removed."
+    # Complete, so a mistake can be put right.
+    return f"Removed for good: {' | '.join(map(_line, found))}"

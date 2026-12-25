@@ -403,6 +403,8 @@ class App:
             try:
                 if rang := self._notebook.ring():
                     await self._ring(rang)
+                if self._saying and self._pc.is_locked():
+                    self._speaker.stop()  # The PC was locked in the middle of it. It is private now.
             except Exception as error:  # One problem must not silence every later reminder.
                 await self._hub.emit(Error(text=f"A reminder could not ring ({type(error).__name__})."))
                 await asyncio.sleep(AFTER_PROBLEM)
@@ -414,39 +416,49 @@ class App:
 
     async def _ring(self, reminders: list[Reminder]) -> None:
         """Bring the window forward, play a sound, and say the reminders as soon as RT is free."""
-        await asyncio.to_thread(self._pc.show_window)
-        self._pc.chime()
+        # An open question has already brought the window forward. Doing it again could put "Yes" under a
+        # click that is meant for the app in which the user went on working.
+        if not self._question:
+            await asyncio.to_thread(self._pc.show_window)
+        if not self._hearing:  # The microphone would hear it.
+            self._pc.chime()
         if self._settings.voice_replies:
             self._to_say = [*self._to_say, *reminders][:MAX_TO_SAY]
             if not self._reminding or self._reminding.done():
                 self._reminding = asyncio.create_task(self._say_reminders())
 
-    async def _say_reminders(self) -> None:
-        """Say what rang, one by one, but never while the user speaks or waits for a request.
+    def _user_first(self) -> bool:
+        """Say whether the user speaks or waits for a request. Reminders are only said after that."""
+        return self._hearing or bool(self._request and not self._request.done())
 
-        A new request makes RT silent and is worked on first. The rest is said after it.
-        """
+    async def _say_reminders(self) -> None:
+        """Say what rang, one by one. A new request makes RT silent and is worked on before the rest."""
         while self._to_say:
-            if self._hearing or (self._request and not self._request.done()):
+            if self._user_first():
                 await asyncio.sleep(0.2)
                 continue
-            reminder = self._to_say.pop(0)
+            reminder = self._to_say[0]
             async with self._working:  # A request that arrives now begins when RT is silent.
-                # The user may have put it away while RT was busy.
-                if not any(each.id == reminder.id and each.rang for each in self._notebook.reminders):
-                    continue
-                language = language_of(reminder.text)
-                if self._pc.is_locked():
-                    words = REMIND_LOCKED[language]
-                    self._to_say.clear()  # They would all sound the same.
-                else:
-                    late = datetime.now() - reminder.at > LATE
-                    words = (REMIND_LATE if late else REMIND)[language].format(reminder.text)
-                self._saying = reminder.id
                 await self._show("speaking")
-                await self._speak(words)
-                self._saying = None
+                # Checked only now, because Stop or the user's voice can arrive while the window is told.
+                if self._to_say[:1] == [reminder] and not self._user_first():
+                    self._to_say.pop(0)
+                    await self._say_reminder(reminder)
                 await self._show("idle")
+
+    async def _say_reminder(self, reminder: Reminder) -> None:
+        """Say one reminder, unless the user has put it away."""
+        if not any(each.id == reminder.id and each.rang for each in self._notebook.reminders):
+            return
+        language = language_of(reminder.text)
+        if self._pc.is_locked():
+            self._to_say.clear()  # They would all sound the same.
+            await self._speak(REMIND_LOCKED[language])
+            return
+        words = REMIND_LATE if datetime.now() - reminder.at > LATE else REMIND
+        self._saying = reminder.id
+        await self._speak(words[language].format(reminder.text))
+        self._saying = None
 
     def _stop_saying(self, reminder_id: str) -> None:
         """Go silent when the user puts away the reminder that RT is saying."""

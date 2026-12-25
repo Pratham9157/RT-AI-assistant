@@ -112,7 +112,7 @@ function PcSettings({ settings, onEdit }: { settings: Settings; onEdit: (edits: 
       </h3>
       <Switch
         label="Let RT see windows"
-        about="When a window has no text that RT can read, such as a photo or a game, RT sends a picture of that window to the AI. The picture can show private things. RT never sends the whole screen."
+        about="When a window has no text that RT can read, such as a photo or a game, RT can send a picture of that window to an AI. The picture can show private things, so RT asks you each time."
         on={settings.pictures_enabled}
         onChange={(on) => onEdit({ pictures_enabled: on })}
       />

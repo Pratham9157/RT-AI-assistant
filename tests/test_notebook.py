@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from rt.notebook import MAX_NOTES, Notebook
+from rt.notebook import MAX_NOTES, MAX_REMINDERS, Notebook
 
 SATURDAY = datetime(2026, 12, 26, 9, 0)
 MINUTE, DAY = timedelta(minutes=1), timedelta(days=1)
@@ -61,6 +61,10 @@ def test_the_notebook_cannot_grow_forever(world):
         world.book.remember("One more")
     with pytest.raises(ValueError):  # Too long.
         Notebook(world.file.with_name("other.json")).remember("x" * 201)
+    for number in range(MAX_REMINDERS):
+        world.book.remind(f"Reminder {number}", SATURDAY + DAY)
+    with pytest.raises(ValueError, match="Remove one first"):
+        world.book.remind("One more", SATURDAY + DAY)
 
 
 def test_a_reminder_rings_once(world):
@@ -136,13 +140,23 @@ def test_a_week_without_rt_rings_once(world):
     assert world.book.ring() == []
 
 
-def test_a_damaged_file_does_not_stop_rt(world):
-    """RT starts empty, and the damaged file is kept."""
+@pytest.mark.parametrize("damage", [b'{"notes": [{"id": 1', "મીરા".encode("utf-16")])
+def test_a_damaged_file_does_not_stop_rt(world, damage):
+    """RT starts empty, and the damaged file is kept. Also if an editor saved it in another encoding."""
     world.book.remember("Something")
-    world.file.write_text('{"notes": [{"id": 1', encoding="utf-8")
+    world.file.write_bytes(damage)
     world.open()
     assert world.book.notes == []
     assert world.file.with_suffix(".broken.json").exists()
+
+
+def test_a_time_with_a_zone_counts_as_damaged(world):
+    """Somebody may edit the file. Such a time cannot be compared, and would stop every request."""
+    reminder = '{"id": "1", "text": "Tea", "at": "2026-12-27T08:30:00Z"}'
+    world.file.parent.mkdir()
+    world.file.write_text(f'{{"reminders": [{reminder}]}}', encoding="utf-8")
+    world.open()
+    assert world.book.reminders == [] and world.book.ring() == []
 
 
 def test_a_full_disk(world, monkeypatch):

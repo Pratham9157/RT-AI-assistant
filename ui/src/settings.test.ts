@@ -37,4 +37,11 @@ test('a routine needs a new name of up to 40 characters and steps of up to 400',
   expect(routineProblem({ name: '😀'.repeat(40), steps: '😀'.repeat(400) }, [])).toBe('')
   expect(routineProblem({ ...night, name: 'x'.repeat(41) }, [])).toContain('41 of 40')
   expect(routineProblem({ ...night, steps: 'x'.repeat(401) }, [])).toContain('401 of 400')
+  // A text copied from a website can hide an order. The same letters as in tests/test_config.py.
+  for (const hidden of ['\u202e', '\u200b', '\u{e0041}', '\u3164', '\u2800', '\u{e0101}', '\ufe00', '\u200d'.repeat(3), '\u2028', '\t']) {
+    expect(routineProblem({ ...night, steps: `Lock\nthe${hidden}PC` }, [])).toContain('hidden character')
+  }
+  for (const text of ['શુભ રાત્રી', 'क्\u200dष and रा\u200cम', 'Love \u2764\ufe0f\u200d\u{1f525}', 'C++ (10 %)']) {
+    expect(routineProblem({ name: text, steps: `${text}\n${text}` }, [])).toBe('')
+  }
 })

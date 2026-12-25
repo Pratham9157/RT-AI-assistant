@@ -28,9 +28,9 @@ You need Windows 10 or 11 on an ordinary (x64) PC.
 
 It installs only for you and needs about 420 MB. It uses [Python](https://www.python.org/downloads/) 3.12, 3.13 or 3.14, and offers to install 3.13 if you have none. The first time it listens, RT downloads 340 MB of speech models, which take 600 MB on the disk.
 
-**Update:** get the new version and double-click its `install.cmd`. Your settings stay.
+**Update:** get the new version and double-click its `install.cmd`. Your settings and notes stay.
 
-**Remove:** use Windows' list of installed apps. It asks whether to delete your settings, keys and models too.
+**Remove:** use Windows' list of installed apps. It asks whether to delete your data too: settings, notes, reminders, keys and speech models.
 
 ## Choose an AI
 
@@ -60,7 +60,7 @@ A Groq or Gemini key should also make RT understand speech better. Without one, 
 
 ## Let it remember and remind you
 
-- **Notes:** say "Remember that my sister's birthday is on 4 May". RT keeps only what you ask it to keep.
+- **Notes:** say "Remember that my sister's birthday is on 4 May". The AI is told to keep only what you ask for, and the Notebook shows every note.
 - **Reminders:** once, daily, on weekdays or weekly. RT comes forward, plays a sound and says them. They ring only while RT is open. What you missed rings when it opens again, and RT can open by itself when Windows starts.
 - **Routines:** give several steps one name, such as "Good night: mute the sound, then lock the PC". Start one by saying its name, typing it, or with one click.
 
@@ -70,11 +70,11 @@ The Notebook button, beside Settings, shows all of it, and deletes what you no l
 
 ## Let it see
 
-RT reads most windows as text. Pictures, games and drawings have none. If you turn on **Let RT see windows** in Settings, RT can send a picture of one window to an AI that can see, and answer questions about it. It never sends the whole screen.
+RT reads most windows as text. Pictures, games and drawings have none. If you turn on **Let RT see windows** in Settings, RT can send a picture of one window to an AI that can see, and answer questions about it. It asks each time and shows which window it means. So far this was tried only with Claude Code, on a test window.
 
 ## Keep it beside your work
 
-The button next to Settings makes the window small. It then stays in a corner above your other apps, so you always see what RT is doing.
+The first of the three buttons at the top right makes the window small. It then stays in a corner above your other apps, so you always see what RT is doing.
 
 ![The small window](ui/screenshots/small-1-idle.png)
 
@@ -82,7 +82,7 @@ The button next to Settings makes the window small. It then stays in a corner ab
 
 An assistant that controls a PC needs strict limits. The AI can only ask for one of 43 actions, and RT's own code decides what happens:
 
-- **It asks first** before deleting, closing apps, running commands, clicking or typing in other windows, or shutting down. No answer means no.
+- **It asks first** before deleting files, closing apps, running commands, clicking or typing in other windows, or shutting down. No answer means no.
 - **The question shows the real target.** For a click, that is the window, app, website and button as Windows reports them, and the text beside the button. If any of it changes before you say yes, RT does nothing. Only a clock or the number of unread messages may differ.
 - **It distrusts what it reads.** After RT reads a web page, file or window, it asks before every action that changes something. Only harmless ones, such as volume and arranging windows, never ask.
 - **Deleted files** go to the Recycle Bin, and system folders are off limits.
@@ -97,6 +97,7 @@ Your requests, and whatever RT reads for them, go to the AI that answers. If it 
 rt/            Python core
   app.py         decides what happens when
   safety.py      every action passes through here
+  notebook.py    keeps notes and reminders
   brain/         talks to the AIs
   tools/         the actions
   voice/         wake word, speech to text, spoken replies
@@ -140,7 +141,7 @@ npm run build
 npm run test:layout
 ```
 
-The last one opens the window in an invisible Microsoft Edge, and makes sure that "Yes" never lies where you may click by accident.
+The last one opens the window in an invisible Microsoft Edge, and makes sure that "Yes" never lies where Stop, the microphone, Send or a reminder's button is.
 
 **Work on the window without the core:** run `npm run dev` in `ui` and add `?demo` to the address it shows.
 

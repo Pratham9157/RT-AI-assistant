@@ -64,6 +64,13 @@ afterEach(() => {
   onAnswer.mockClear()
 })
 
+test('the question about a note says that the yes lasts', () => {
+  ask({ tool: 'remember', args: { text: 'x' }, reason: 'after_untrusted_text' })
+  expect(document.querySelector('#ask-reason')!.textContent).toContain('with every request from now on')
+  ask({ id: 'q2' })
+  expect(document.querySelector('#ask-reason')!.textContent).not.toContain('from now on')
+})
+
 test('the exact action and arguments are shown as text, with hidden characters marked', () => {
   ask()
   const shown = document.querySelector('#ask-exact')!.textContent

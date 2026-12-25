@@ -3,6 +3,7 @@
 import asyncio
 import json
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -115,18 +116,22 @@ def test_each_request_takes_them_along_and_forgets_them(notebook, monkeypatch):
     async def emit(event):
         """Ignore the event."""
 
-    monkeypatch.setattr("rt.brain.loop.TOOLS", {"any": None})  # Without actions, a request has one step.
+    monkeypatch.setattr(
+        "rt.brain.loop.TOOLS", {"any": SimpleNamespace(name="any")}
+    )  # Without actions, a request has one step.
     notebook.remember("parked on level 3")
     step = Reply("", [Call("unknown", {})])
     first = FakeAI(step, ProviderFailed("is slow"))
-    second = FakeAI(Reply("Level 3.", []), Reply("I do not know.", []))
+    second = FakeAI(Reply("Level 3.", []), Reply("Yes.", []), Reply("I do not know.", []))
     settings = Settings(provider_order=["gemini", "groq"], routines=[NIGHT])
     ais = {"gemini": first, "groq": second}
     brain = Brain(SafetyGate(emit), emit, settings, notebook=notebook, ais=ais)
 
     async def talk():
-        """Ask twice, and forget the note in between."""
+        """Ask twice, forget the note, and ask again."""
         await brain.handle("where is my car")
+        first.answers = [ProviderFailed("is slow")]
+        await brain.handle("really?")
         notebook.forget(notebook.notes[0].id)
         first.answers = [ProviderFailed("is slow")]
         await brain.handle("and now?")
@@ -137,7 +142,9 @@ def test_each_request_takes_them_along_and_forgets_them(notebook, monkeypatch):
         assert f"{datetime.now().year}-" in seen["content"] and seen["content"].endswith("where is my car")
     # Ollama rereads everything after the first change, so the steps of one request must begin the same.
     assert first.seen[1][: len(first.seen[0])] == first.seen[0]
-    assert "parked" not in json.dumps(second.seen[1])
+    # The conversation holds the user's own words, without the notes.
     assert second.seen[1][0] == {"role": "user", "content": "where is my car"}
+    # The AI has repeated the note in its answers. After the user deleted it, all of that is gone too.
+    assert len(second.seen[2]) == 1 and "evel 3" not in json.dumps(second.seen[2])
     # The instructions never change, because Ollama and Claude Code need them to stay the same and short.
     assert len({*first.systems, *second.systems}) == 1 and "parked" not in first.systems[0]

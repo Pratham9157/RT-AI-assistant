@@ -25,7 +25,7 @@ Related files: [DEVLOG.md](DEVLOG.md) is the dated history of every change, and
 brightness, media and power on the real PC (4), and typing into real windows (7). So far RT was tested
 with computer-made voices, pretend actions, and invisible windows.
 
-Not in version 1: long-term memory and pictures of the screen, which version 2 adds, see
+Not in version 1: long-term memory and pictures of windows, which version 2 adds, see
 [section 10](#10-version-2). Still on the roadmap: macOS and Linux, phone app, smart-home devices, and
 acting or sending messages without the user watching.
 
@@ -40,7 +40,7 @@ acting or sending messages without the user watching.
                                       SAFETY GATE --- asks the user if risky
                                             |
                                             v
-                              tools: system, files, web, screen
+                              tools: system, files, web, screen, memory
                                             |
                                             v
                           reply -> text to speech -> speakers
@@ -62,7 +62,7 @@ window only displays events and sends input, so RT still works while minimised. 
 | Voice out | Microsoft neural voices through `edge-tts` | Tested here: male and female voices in all three languages |
 | Voice in | Groq Whisper or Gemini with a free key, small Vosk models as offline backup | Online services should be more accurate (not measured yet). Vosk scored 0.92 for Hindi and 0.84 for Gujarati, see section 5 |
 | Wake word | Vosk listens all the time, Whisper confirms | See section 5 |
-| PC control | Windows UI Automation. Pictures of the screen come later | Reading real buttons is more reliable than guessing pixels |
+| PC control | Windows UI Automation. A picture of a window is only for looking, see section 10 | Reading real buttons is more reliable than guessing pixels |
 
 ### Folders
 
@@ -70,8 +70,10 @@ window only displays events and sends input, so RT still works while minimised. 
 rt/            Python core
   brain/       agent loop, prompts, AI providers
   voice/       microphone, wake word, speech to text, text to speech
-  tools/       system, windows, files, web, screen
+  tools/       system, windows, files, web, screen, memory
+  app.py       decides what happens when
   safety.py    the gate every action passes through
+  notebook.py  keeps notes and reminders
   server.py    local server between the core and the window
   page/        the finished window, built from ui/ and not in Git
 ui/            React window
@@ -100,6 +102,8 @@ explicitly settle personal use of this kind, so check the current terms at
 1. **Every action goes through `safety.py`.** Tools cannot be called any other way.
 2. **Risky actions always ask**: deleting, overwriting, sending, running commands,
    installing, closing unsaved work, shutting down. No answer in 60 seconds means no.
+   One exception: notes and reminders are deleted without a question. RT then repeats their full
+   text, so a mistake can be put right.
    "Yes" is never where Stop, the microphone or Send was, and clicks count only after the
    buttons have been still for half a second.
 3. **Yes and no are matched against a fixed word list** in three languages. The AI
@@ -121,7 +125,7 @@ explicitly settle personal use of this kind, so check the current terms at
 8. **The microphone stays local until RT wakes.** Only speech after waking may go to
    an online service. While RT listens, the window comes forward and says so, whatever
    else RT is doing. RT cannot be told to hide or resize its own window.
-9. **The AI cannot change RT itself.** It has no action for settings, keys or wake words,
+9. **The AI cannot change RT itself.** It has no action for settings, keys, wake words or routines,
    and it can never read, click or type in RT's own window. Otherwise it could press
    "yes" on its own questions.
 10. **Using the screen is exact.** Clicking and typing always ask.
@@ -144,8 +148,8 @@ explicitly settle personal use of this kind, so check the current terms at
 | What | Where to | How to prevent it |
 |---|---|---|
 | Requests, results, and pages, files and windows RT read | The AI in use. If it fails, the next one with a key | Save no keys, and use only Ollama |
-| Your notes, routines, and reminders that just rang, with every request | The same | The same, or delete them in the window |
-| Pictures of a window, when you ask about one | The first AI in your order that can see | Leave "Let RT see windows" off, as it is at first |
+| Your notes and routines, and the newest reminders that rang until you put them away, with every request | The same | The same, or delete them in the window |
+| A picture of a window, after you said yes to it | The first AI in your order that can see. If it fails, the next one | Leave "Let RT see windows" off, as it is at first |
 | Speech after waking | Groq or Gemini, if a key is saved | Save no key. RT then recognises speech on this PC |
 | The text of spoken replies and reminders | Microsoft's online voices | Turn off spoken replies |
 | Searches, and requests for pages and videos | Google, YouTube and the website you ask about | Do not ask RT to use the web |
@@ -169,6 +173,15 @@ own servers, and RT skips those.
   another name, such as "Code", the AI can read it.
 - Some boxes react to single letters, for example a yes-or-no question in a terminal. There,
   typing without Enter can already do something.
+- In an ordinary request, only the AI's instructions make sure that it keeps a note just when the user
+  asks for it. Text that the user pastes could lead to a note without a question. The window shows every
+  such action, and the Notebook shows every note.
+- A note that the user approved after RT read a web page is trusted from then on.
+- A photo viewer can show a screenshot, so a picture of one window can still show the whole screen.
+- Windows does not know the password boxes of games, remote desktops, and programs that draw
+  everything themselves. The question before each picture is the only protection there.
+- If the PC's clock is wrong for a while, for example years ahead, a repeating reminder moves to that
+  time and stays there. It has to be made again.
 - A website decides what its own buttons do. RT shows which website it is, not what will happen.
 - The question shows and checks about 80 letters on each side of a button. If something
   important is further away, such as the name at the top of a long chat, RT does not notice
@@ -189,7 +202,7 @@ rooms still need testing.
 | Small models on the PC are weak at the things version 2 adds | llama3.2:3b opened apps and set the volume correctly, but often chose the wrong action for routines, notes and repeating reminders. Larger ones were not tested | Say so in the README, and show every action in the window |
 | An AI can claim that it cannot look at a picture | With one Gujarati question, Claude Code did not even try in 2 of 2 cases. After a clearer instruction it looked in 10 of 11 | Ask again. The window shows whether RT really looked |
 | Free AI limits change often | Published Gemini limits disagree widely | Fallback order, and a clear message in the window |
-| Clicking on screen can go wrong | On test windows, all clicks reached the right button, by name and without moving the mouse. Some apps, such as games, do not tell Windows what they show | Use exact names, show the target, and say so when a window cannot be read. Pictures for such apps come later |
+| Clicking on screen can go wrong | On test windows, all clicks reached the right button, by name and without moving the mouse. Some apps, such as games, do not tell Windows what they show | Use exact names, show the target, and say so when a window cannot be read. RT can look at a picture of such an app, but never clicks there |
 
 ## 6. Window design
 
@@ -199,14 +212,15 @@ rooms still need testing.
 - **Actions are visible.** Each step appears as a card that runs, then succeeds or
   fails. The magic comes from seeing real work happen.
 - **Two sizes.** A full window, and a small one that stays above other apps in a corner. The
-  button beside Settings switches between them, and the full window returns to its earlier place.
+  first button at the top right switches between them, and the full window returns to its earlier place.
   On a screen with little room, such as 1920 x 1080 at 200 % scaling, the full window is already
   so low that it shows the small layout. The button then cannot offer the always-on-top window.
 - **A reminder takes the stage.** While RT is idle, the letters form the time of the reminder that rang.
   Its buttons are at the top right, away from Stop and from "Yes". The Notebook, beside Settings, shows
   reminders, notes and routines.
 - **"Yes" is measured.** `npm run test:layout` opens a real browser in 81 window sizes and fails if
-  "Yes" covers another button, or if a click in the first half second counts.
+  "Yes" covers Stop, the microphone, Send, the size button or a reminder's button, or if a click in the
+  first half second counts. It does not measure other buttons, such as those in Settings.
 - **Readable first.** Keyboard control, reduced-motion support, strong contrast, and
   fonts made for Devanagari and Gujarati.
 - Watermelon UI, Motion Primitives, Manus and Haikei were suggested as inspiration. RT contains no
@@ -269,8 +283,12 @@ at the right moment, and sees windows it cannot read. Everything in sections 1 t
 | 10 | Say "remember that I park on level 3", ask about it next week, and delete it by voice or in the window | Tests with a pretend clock and file |
 | 11 | Ask for a reminder, once or repeating, and get it on time, or as soon as RT runs again | Same |
 | 12 | Write a routine such as "good night" and start it by voice, by typing or with one click | Tests with a pretend AI |
-| 13 | Ask about a window that has no readable text, such as a picture or a game | Tests on test windows; real AIs need the owner's keys |
+| 13 | Ask about a window that has no readable text, such as a picture or a game | Tests on test windows. Of the real AIs, only Claude Code was tried |
 | 14 | Let RT open with Windows | Test with a temporary folder |
+
+**Still to be tried by hand, by the owner:** the sound and the voice of a reminder on the real PC (11), saying
+the name of a routine aloud (12), pictures of a game, and pictures with Gemini, Groq, Grok or Ollama (13),
+and a real start of Windows (14).
 
 ### How it fits in
 
@@ -284,7 +302,7 @@ at the right moment, and sees windows it cannot read. Everything in sections 1 t
 
 | Part | Choice | Why not something else |
 |---|---|---|
-| Notes | A short list of sentences in one file, sent with every request | At most 40 notes fit in one request. A search over stored conversations would need more code, and would keep things the user never asked RT to keep |
+| Notes | A short list of sentences in one file, sent with every request | RT keeps at most 40 notes. Groq and Ollama have little room, so they get the newest that fit, and hear that some are missing. A search over stored conversations would need more code, and would keep things the user never asked RT to keep |
 | Reminders | A list in the same file, compared with the clock once a second | Also right after the PC slept or its clock changed. Windows' own scheduler would need one entry per reminder and rights to start RT |
 | Routines | A name and a sentence, as a setting | The AI already turns sentences into actions, so no second language for steps is needed |
 | Pictures | A separate question to an AI that can see. The conversation gets only its words | The picture is not sent again with every later step, and the answering AI need not be able to see |
@@ -294,14 +312,18 @@ at the right moment, and sees windows it cannot read. Everything in sections 1 t
 These continue the list in section 4.
 
 13. **RT keeps only what the user asks it to keep.** Notes help the AI to answer, but never give
-    permission: the safety gate does not know them. After outside text, keeping a note asks first and
-    shows the whole note, so a web page cannot plant one unseen.
+    permission: the safety gate does not know them. After outside text, keeping a note asks first. The
+    question shows the whole note, and says that the AI gets it with every request from then on. Text
+    with hidden characters is refused in notes, reminders and routines. When a note is deleted, RT also
+    forgets the present conversation, because the text could still be in it.
 14. **A reminder only speaks.** It never starts an action, because nobody may be watching. While the
-    PC is locked, RT only says that there is a reminder, not what it says.
+    PC is locked, RT only says that there is a reminder, not what it says. A reminder that rings during
+    a question does not move the window.
 15. **Only the user writes routines,** in the window. Each step passes the safety gate as usual.
-16. **Pictures are off until the user turns them on.** RT then sends one window, never the whole screen
-    and never its own, and not while a password box is visible in it. What the AI says about a picture counts as outside text, and RT never clicks at
-    a place it only saw in a picture.
+16. **Pictures are off until the user turns them on, and RT then asks each time.** The question shows the
+    window that Windows found, because the AI could choose a wrong one. RT takes a picture of that window
+    only, never of its own, and not while Windows sees a password box in it. The answer names the AI that
+    saw the picture, and counts as outside text. RT never clicks at a place it only saw in a picture.
 
 ### Build order
 

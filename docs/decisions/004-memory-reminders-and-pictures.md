@@ -9,8 +9,8 @@ watching, and a picture can show more than the user thinks of.
 
 ## Notes
 
-**Decision.** RT keeps short sentences, only when asked, in one readable file. Every request takes all
-of them along, together with the time.
+**Decision.** RT keeps short sentences, only when asked, in one readable file. Every request takes them
+along, together with the time. Groq and Ollama have little room, so they get the newest that fit.
 
 **Rejected**
 - *Saving all conversations and searching them:* this keeps things the user never chose to keep. It
@@ -18,7 +18,9 @@ of them along, together with the time.
 - *Letting the AI decide what is worth keeping:* the user could not know what RT knows.
 
 **Accepted risk.** A note that the user approves after RT read a web page can still hold bad advice.
-The question shows the whole note, the window lists every note, and the safety gate ignores notes.
+The question shows the whole note and says that it lasts, the window lists every note, and the safety
+gate ignores notes. RT could also stay cautious for as long as such a note exists, but it would then ask
+about nearly everything, and people learn to say yes to questions that never stop.
 
 ## Reminders
 
@@ -32,8 +34,8 @@ missed rings as soon as RT runs again. It only speaks, and never starts an actio
   outside RT, which would be left behind if RT is deleted by hand.
 - *Actions at a set time*, such as "open Spotify at 8": nobody may be there to answer RT's question.
 
-**Accepted limit.** While RT is closed, nothing rings. The user can let RT open with Windows, and the
-window says so beside the reminders.
+**Accepted limit.** While RT is closed, nothing rings. The user can let RT open with Windows. The
+window says beside the reminders that they only ring while RT is open.
 
 ## Routines
 
@@ -49,9 +51,11 @@ sentence into actions, and each passes the safety gate.
 
 **Decision.** For a window without readable text, RT sends a picture of that one window to an AI that
 can see, as a separate question. Only the answer, in words, joins the conversation, and it counts as
-outside text. The user has to turn this on.
+outside text. The user has to turn this on, and RT still asks each time.
 
 **Rejected**
+- *Asking only once, in Settings:* this was the first version. The security review showed that the AI
+  could then take a screenshot, open it, and send a picture of that, all without a question.
 - *The whole screen:* it would also show everything beside the window in question.
 - *Putting the picture into the conversation:* it would be sent again with every later step, and the
   AI that answers may not be able to see.

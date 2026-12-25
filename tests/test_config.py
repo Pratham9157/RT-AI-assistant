@@ -7,7 +7,16 @@ import keyring
 import pytest
 from pydantic import ValidationError
 
-from rt.config import KEYRING_SERVICE, Settings, get_key, load_settings, replace_file, save_settings, set_key
+from rt.config import (
+    KEYRING_SERVICE,
+    Routine,
+    Settings,
+    get_key,
+    load_settings,
+    replace_file,
+    save_settings,
+    set_key,
+)
 
 
 def test_settings_survive_saving_and_loading(tmp_path):
@@ -19,8 +28,10 @@ def test_settings_survive_saving_and_loading(tmp_path):
 
 
 def test_defaults_for_a_new_user(tmp_path):
-    """With no file, Claude Code stays off until the user turns it on."""
-    assert load_settings(tmp_path / "none.json").claude_code_enabled is False
+    """With no file, everything that needs the user's own choice is off."""
+    new = load_settings(tmp_path / "none.json")
+    assert not (new.claude_code_enabled or new.wake_word_enabled)
+    assert not (new.pictures_enabled or new.start_with_windows)
 
 
 def test_damaged_file_is_kept_and_defaults_used(tmp_path):
@@ -50,6 +61,34 @@ def test_a_file_that_is_held_for_a_moment(tmp_path, monkeypatch, refusals, saved
     with contextlib.nullcontext() if saved == "new" else pytest.raises(PermissionError):
         replace_file(path, "new")
     assert path.read_text(encoding="utf-8") == saved
+
+
+@pytest.mark.parametrize(
+    "hidden",
+    [
+        "\u202e",
+        "\u200b",
+        "\U000e0041",
+        "\u3164",
+        "\u2800",
+        "\U000e0101",
+        "\ufe00",
+        "\u200d" * 3,
+        "\u2028",
+        "\t",
+    ],
+)
+def test_a_routine_cannot_hide_anything(hidden):
+    """A routine copied from a website could otherwise carry an order that the user never sees."""
+    for name, steps in ((f"Good{hidden}night", "Lock"), ("Good night", f"Lock\nthe{hidden}PC")):
+        with pytest.raises(ValidationError):
+            Routine(name=name, steps=steps)
+
+
+def test_ordinary_routines_are_fine():
+    """Several lines, emoji, and the invisible letters that Hindi and Gujarati spelling needs."""
+    for text in ("શુભ રાત્રી", "क्\u200dष and रा\u200cम", "Love \u2764\ufe0f\u200d\U0001f525", "C++ (10 %)"):
+        assert Routine(name=text, steps=f"{text}\n{text}").name == text
 
 
 def test_no_setting_could_hold_a_key():

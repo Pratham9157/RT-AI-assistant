@@ -549,7 +549,7 @@ The security-reviewer found no way for a website or the AI to approve anything. 
 | File, in order | What changed | Why |
 |---|---|---|
 | `rt/tools/registry.py` | `one_line` moved here from `rt/tools/screen.py` | Notes need the same check. Hidden letters could carry an order that the user does not see in the question |
-| `rt/tools/memory.py` | New. Six actions for notes and reminders | The only way in which the AI reaches the notebook |
+| `rt/tools/memory.py` | New. Six actions for notes and reminders | The only way in which the AI can change the notebook |
 | `rt/tools/system.py`, `rt/tools/screen.py` | `window_picture` and the action `look_at_window` | A picture of one window, without what lies in front of it |
 | `rt/setup.py`, `install.ps1` | RT can open with Windows. Removing RT removes that too, but only its own | Reminders only ring while RT is open |
 | `rt/brain/context.py`, `rt/brain/loop.py` | New. Every request takes along the time, notes, routines, and reminders that just rang | Without the time, the AI cannot work out "tomorrow at 3" |
@@ -559,6 +559,8 @@ The security-reviewer found no way for a website or the AI to approve anything. 
 | `rt/server.py`, `rt/preferences.py`, `rt/__main__.py` | Pass everything to the window, change the start with Windows, and connect all parts | |
 | `rt/config.py`, `rt/notebook.py` | `replace_file`: saving tries again if another program holds the file for a moment | |
 | `tests/` | New tests for all of it. One starts the real core with a pretend AI | |
+| `docs/decisions/004-memory-reminders-and-pictures.md` | New. Why version 2 works this way | |
+| `README.md`, `docs/PLAN.md`, `pyproject.toml` | Version 2 is described, and is now called 0.2.0 | |
 
 - **Why the notes are not in the AI's instructions:** Ollama keeps the unchanged beginning of a
   conversation ready. New notes or a new time there would cost about 40 seconds with every request.
@@ -585,7 +587,7 @@ The security-reviewer found no way for a website or the AI to approve anything. 
 
 | File, in order | What changed | Why |
 |---|---|---|
-| `ui/package.json` | `playwright-core`, only for development, and the command `test:layout` | It controls the Edge that Windows already has, so nothing is downloaded |
+| `ui/package.json`, `package-lock.json` | `playwright-core`, only for development, and the command `test:layout` | It controls the Edge that Windows already has, so nothing is downloaded |
 | `ui/src/time.ts` | New. "Tomorrow, 15:00", "Every Monday", "Missed" | |
 | `ui/src/state.ts`, `describe.ts`, `icons.tsx`, `settings.ts` | The window knows the notebook, the new actions, and the rules for routines | |
 | `ui/src/components/useStill.ts` | New. The half second in which clicks do not count, moved here from `Approval.tsx` | Questions, reminders and the Notebook share it |
@@ -599,13 +601,46 @@ The security-reviewer found no way for a website or the AI to approve anything. 
 | `ui/layout.test.mjs` | New. Closes the gap that entry 28 named | |
 | `ui/src/*.test.*`, `ui/screenshots/` | New tests, 35 pictures taken again, 15 new ones | |
 | `.github/workflows/checks.yml` | The window is now checked on Windows, with the layout test | |
+| `README.md`, `docs/PLAN.md` | The Notebook, ringing reminders and the layout test are described | |
 
 - **Decided:** a window that comes forward by itself can meet a click that was meant for something else.
-  So the reminder never takes the keyboard, its buttons are away from all others, and clicks count only
-  after it has been still for half a second.
+  So the reminder never takes the keyboard, its buttons are away from Stop, the microphone, Send and
+  "Yes", and clicks count only after it has been still for half a second.
 - **Problems found:** the layout test caught at once that "Done" was hidden in the small window. Holding
   Enter on "Done" could have sent a half-typed command. Escape lost the words of a new routine.
 - **Checked:** with "Yes" and "No" swapped, or without the half second, the layout test fails. 18 of 19
   accessibility scans found nothing. The other one is about Windows' high-contrast colours and looks like
   a false alarm, but nobody has looked at it on a real screen.
 - **Not checked:** a real screen reader, and the test on GitHub's machines.
+
+## 32. Version 2 was attacked, and the holes closed: 2026-12-26 03:27
+
+The security-reviewer looked for ways to misuse notes, reminders and pictures. It found no way to
+approve something without the user, and no way in for a website. It found two medium and eight small
+problems. All ten are fixed or, where that is not possible, listed under "Accepted limits" in the plan.
+
+| File, in order | What changed | Why |
+|---|---|---|
+| `rt/tools/screen.py` | `look_at_window` asks every time, and the question shows the real window | The AI could take a screenshot, open it, and send a picture of that, or choose a wrong window |
+| `rt/brain/loop.py`, `rt/brain/prompt.py` | Pictures are only offered while they are on, and the answer names every AI that got the picture | A refused try made RT cautious for no reason. The user should know who saw the picture |
+| `rt/brain/loop.py` | After a note is deleted, RT forgets the present conversation | The deleted text was still in it, and still went to the AI |
+| `rt/config.py`, `rt/tools/registry.py`, `ui/src/settings.ts` | `one_line` moved to `config.py`. Notes, reminders and routines refuse every kind of hidden character | Some invisible characters still got through |
+| `rt/notebook.py` | Only times without a time zone | A file that was changed by hand could stop the clock |
+| `rt/tools/memory.py` | Deleting repeats the full text | These actions do not ask, so a mistake must be easy to put right |
+| `rt/app.py` | A reminder does not bring the window forward during a question. RT stops reading reminders aloud when the PC gets locked, and lets the user speak first | The window could move under a click. Others could hear private reminders |
+| `ui/src/components/Approval.tsx`, `SettingsScreen.tsx` | The question for a note says that it lasts. Settings says that RT asks before each picture | One "yes" to a note counts for all later requests |
+| `install.ps1` | Removing RT works although its start shortcut is damaged | It stopped halfway |
+| `tests/`, `ui/src/*.test.*`, `ui/screenshots/` | New tests for all of it, 2 pictures taken again | |
+| `README.md`, `docs/PLAN.md`, `docs/decisions/004-memory-reminders-and-pictures.md` | They describe the new behaviour and its limits | They promised that RT never sends the whole screen, which a screenshot in a photo viewer breaks |
+
+- **Problem found, a mistake of the fix itself:** the first new instruction told the AI to find out by
+  itself whether pictures were on. In 4 of 5 English tries it then said that they were off, although
+  they were on. All automatic tests passed, and only the trial with a real AI showed it. Now the code
+  knows the setting and tells the AI one plain sentence.
+- **Learned:** never let an AI work out what the code already knows. And after changing instructions,
+  try them with a real AI, because a pretend one always obeys.
+- **Checked:** against the old code, 20 of the new tests fail, so they notice the problems. With a real AI
+  (Claude Code) and pictures on, 7 of 8 questions about a test drawing were answered correctly. With
+  pictures off, RT said so in 2 of 2 tries.
+- **Not solved:** in the eighth try RT said "I am looking at the picture" in Hindi and then did not look.
+  The instructions forbid this, but a small model sometimes does it anyway. Asking again helps.

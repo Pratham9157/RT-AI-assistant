@@ -110,6 +110,8 @@ export function Approval({ question, others, listening, demo, onAnswer, children
           </div>
           <p id="ask-reason" className="mt-3 text-mist compact:mt-2 compact:text-sm">
             {REASONS[question.reason] ?? 'RT needs your permission for this action.'}
+            {/* A note lasts, so the user must know that this yes counts for more than one moment. */}
+            {question.tool === 'remember' && ' The AI then gets this note with every request from now on, without this warning.'}
           </p>
         </ScrollToSee>
 

@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import comtypes.client
 import pytest
@@ -82,6 +83,27 @@ def test_rt_can_start_with_windows(startup):
     assert list(startup.iterdir()) == [other]
 
 
+def test_rt_understands_its_own_shortcut(startup, tmp_path, monkeypatch):
+    """Otherwise RT would end at every start of Windows, or cover what the user is about to do."""
+    startup.mkdir()
+    setup.start_with_windows(True)
+    options = read_link(startup / "RT assistant.lnk").GetArguments().split(" -m rt ")[1]
+    (tmp_path / "index.html").touch()
+    windows = []
+    core = SimpleNamespace(url="", start=lambda: None, stop=lambda: None)
+    shown = SimpleNamespace(create_window=lambda *_, **how: windows.append(how), start=lambda **_: None)
+    # Everything real is replaced, so no window opens and nothing outside the test folder changes.
+    monkeypatch.setattr(sys, "argv", ["rt", *options.split()])
+    monkeypatch.setattr(main, "UI_FOLDER", tmp_path)
+    monkeypatch.setattr(main, "is_first", lambda: True)
+    monkeypatch.setattr(main, "join_shortcut", lambda: None)
+    monkeypatch.setattr(main, "explain_without_console", lambda: None)
+    monkeypatch.setattr(main, "Core", lambda text_only: core)
+    monkeypatch.setattr(main, "webview", shown)
+    main.run()
+    assert [how["minimized"] for how in windows] == [True]
+
+
 def test_a_shortcut_that_cannot_be_made_is_an_error(startup):
     """The setting then stays off, instead of promising something that does not happen."""
     startup.write_text("a file where the folder should be")
@@ -94,23 +116,36 @@ def test_windows_names_the_real_folder(monkeypatch):
     assert setup._startup_folder().is_absolute()
 
 
-@pytest.mark.parametrize(("folder", "removed"), [("RT assistant", True), ("RT test", False), ("RT", False)])
+@pytest.mark.parametrize(
+    ("folder", "removed"),
+    [("RT assistant", True), ("RT test", False), ("RT", False), ("damaged", False)],
+)
 def test_removing_rt_only_takes_its_own_shortcut(startup, tmp_path, monkeypatch, folder, removed):
-    """Another copy of RT uses the same name for its shortcut, and must still open with Windows."""
+    """Another copy of RT uses the same name for its shortcut, and must still open with Windows.
+
+    A damaged shortcut stays too, and does not stop the removal of RT halfway.
+    """
     startup.mkdir()
     programs = tmp_path / "प्रथम Programs"
     monkeypatch.setattr(sys, "executable", str(programs / "RT assistant" / "Scripts" / "python.exe"))
     setup.start_with_windows(True)
+    if folder == "damaged":
+        (startup / "RT assistant.lnk").write_bytes(b"not a shortcut")
     # Reads install.ps1 without running it, then runs only this one function. RT_ names carry the
     # values, so nothing is joined into a command.
     script = """
-        $ErrorActionPreference = 'Stop'
+        $ErrorActionPreference = 'Stop'  # Both as in install.ps1.
+        Set-StrictMode -Version 3
         $problems = $null
         $file = [Management.Automation.Language.Parser]::ParseFile($env:RT_FILE, [ref]$null, [ref]$problems)
         if ($problems) { throw "$problems" }
         $found = $file.Find({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] -and
             $args[0].Name -eq 'Remove-FromStartup' }, $true)
         . ([scriptblock]::Create($found.Extent.Text))
+        # Removing RT must really use that function.
+        $used = $file.Find({ $args[0] -is [Management.Automation.Language.CommandAst] -and
+            $args[0].GetCommandName() -eq 'Remove-FromStartup' }, $true)
+        if (-not $used) { throw 'install.ps1 never calls Remove-FromStartup.' }
         $folder = $env:RT_FOLDER
         Remove-FromStartup $env:RT_STARTUP
         Remove-FromStartup $env:RT_STARTUP  # Without a shortcut it does nothing.

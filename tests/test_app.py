@@ -831,30 +831,37 @@ def test_a_request_goes_before_the_next_reminder():
     ]
 
 
-@pytest.mark.parametrize("how", ["done", "later", "stop"])
+@pytest.mark.parametrize("how", ["done", "later", "stop", "wake"])
 def test_a_reminder_can_be_silenced(how):
-    """Putting it away, asking for it later, and Stop all cut it off. Stop keeps it in the window."""
+    """All four cut it off, and only Stop also drops the next one. The window keeps what is not done."""
 
     async def steps(app, parts):
         silent = asyncio.Event()
 
         async def say(text):
             """Speak until stopped."""
+            parts.log.append(f"say {text}")
             await silent.wait()
 
         app._speaker.say, app._speaker.stop = say, silent.set
-        await ring(app, parts, "A")
+        await ring(app, parts, "A", "B")
         reminder = parts.book.reminders[0].id
-        message = {
-            "done": RemoveReminder(type="remove_reminder", id=reminder),
-            "later": SnoozeReminder(type="snooze_reminder", id=reminder),
-            "stop": Stop(type="stop"),
-        }[how]
-        await app.on_message(message)
+        if how == "wake":
+            await app.on_wake()
+            await app.on_speech("")  # The user said nothing after all.
+        else:
+            message = {
+                "done": RemoveReminder(type="remove_reminder", id=reminder),
+                "later": SnoozeReminder(type="snooze_reminder", id=reminder),
+                "stop": Stop(type="stop"),
+            }[how]
+            await app.on_message(message)
         await asyncio.wait_for(app._reminding, 2)
 
-    left = play(steps).book.reminders
-    assert [each.rang for each in left] == {"done": [], "later": [False], "stop": [True]}[how]
+    parts = play(steps)
+    assert said(parts) == ["Reminder: A"] + ([] if how == "stop" else ["Reminder: B"])
+    left = {each.text: each.rang for each in parts.book.reminders}
+    assert left == {"done": {}, "later": {"A": False}}.get(how, {"A": True}) | {"B": True}
 
 
 def test_the_window_hears_about_notes():
@@ -887,3 +894,71 @@ def test_one_problem_does_not_silence_later_reminders(monkeypatch):
     problems = [event for event in parts.events if isinstance(event, Error)]
     assert problems == [Error(text="A reminder could not ring (ZeroDivisionError).")]
     assert said(parts) == ["Reminder: A"]
+
+
+def test_a_reminder_does_not_move_the_window_during_a_question(deleted):
+    """The user may work in another app meanwhile. "Yes" must not appear under a click meant for it."""
+
+    async def steps(app, parts):
+        await app.on_message(SendText(type="text", text="delete"))
+        await asyncio.wait_for(parts.asked.wait(), 2)
+        before = parts.shown
+        await ring(app, parts, "A")
+        assert parts.shown == before and "chime" in parts.log and said(parts) == []
+        await app.on_message(Answer(type="answer", id=app._question.id, approved=False))
+        await asyncio.wait_for(app._reminding, 2)
+
+    assert said(play(steps))[-1] == "Reminder: A"
+
+
+def test_no_sound_while_the_microphone_listens():
+    """The sound would end up in the user's request."""
+
+    async def steps(app, parts):
+        await app.listen()
+        await ring(app, parts, "A")
+
+    assert "chime" not in play(steps).log
+
+
+@pytest.mark.parametrize("how", ["stop", "wake"])
+def test_stop_also_counts_just_before_a_reminder_is_said(how):
+    """The window is told first, which takes a moment. RT must not begin to speak after that."""
+
+    async def steps(app, parts):
+        show, came = app._show, []
+
+        async def slow_show(state):
+            """Let the user act exactly in that moment, once."""
+            await show(state)
+            if state == "speaking" and not came:
+                came.append(True)
+                await (app.on_message(Stop(type="stop")) if how == "stop" else app.on_wake())
+
+        app._show = slow_show
+        await ring(app, parts, "A")
+        assert came and said(parts) == []
+        await app.on_speech("")  # The user said nothing after all.
+        await asyncio.wait_for(app._reminding, 2)
+
+    # After Stop it is only shown. After the wake word it is said when the user is finished.
+    assert said(play(steps)) == ([] if how == "stop" else ["Reminder: A"])
+
+
+def test_locking_the_pc_cuts_a_reminder_off(monkeypatch):
+    """What is left of it is private from then on."""
+    monkeypatch.setattr("rt.app.TICK", 0.01)
+
+    async def steps(app, parts):
+        silent = asyncio.Event()
+
+        async def say(text):
+            """Speak until stopped, and lock the PC meanwhile."""
+            parts.locked = True
+            await silent.wait()
+
+        app._speaker.say, app._speaker.stop = say, silent.set
+        await ring(app, parts, "A")
+        assert silent.is_set() and app._reminding.done()
+
+    play(steps)

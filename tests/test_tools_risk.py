@@ -48,7 +48,7 @@ AGREED = {
     "type_text": ("risky", True),
     "type_and_enter": ("risky", True),
     "click": ("risky", True),
-    "look_at_window": ("changes", True),
+    "look_at_window": ("risky", True),
     "remember": ("changes", False),
     "forget": ("changes", False),
     "set_reminder": ("changes", False),

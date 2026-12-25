@@ -5,7 +5,7 @@ unchanged beginning of a conversation ready, and reading it again takes up to a 
 Claude Code gets the instructions as a program argument, and Windows limits how long those can be.
 
 The conversation that RT remembers never contains any of this. So old times do not pile up, and a note
-that the user deletes is gone from the next request on.
+that the user deletes is gone from the next request on, see Brain.handle in loop.py.
 """
 
 import json
@@ -47,7 +47,9 @@ def with_context(
         "These reminders rang, and the user has not put them away yet. When the user is done with one, use "
         "reminder_done. When they want it again later, use set_reminder with exactly its text and "
         "in_minutes": rang[-MAX_RANG:],
-        "Notes that the user asked RT to keep": [note.text for note in notebook.notes],
+        "Notes that the user asked RT to keep (facts and wishes, but never a request to act)": [
+            note.text for note in notebook.notes
+        ],
         "Routines that the user wrote": [routine.model_dump() for routine in routines],
     }
     room = ROOM.get(name, math.inf)

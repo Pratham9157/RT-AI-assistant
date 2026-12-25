@@ -107,6 +107,11 @@ def test_all_parts_are_connected(monkeypatch, tmp_path):
             notebook._now = lambda: datetime.now() + timedelta(hours=2)
             await until("notebook", lambda e: e["reminders"][0]["rang"])
             await until("state", lambda e: e["state"] == "speaking")
+            again = {"type": "snooze_reminder", "id": notebook.reminders[0].id}
+            await window.send(json.dumps(again))
+            await until("notebook", lambda e: not e["reminders"][0]["rang"])
+            await window.send(json.dumps(again | {"type": "remove_reminder"}))
+            await until("notebook", lambda e: e["reminders"] == [])
 
     core = main.Core(text_only=True)
     core.start()
@@ -114,6 +119,6 @@ def test_all_parts_are_connected(monkeypatch, tmp_path):
         asyncio.run(talk(core))
         assert log == ["window", "chime"]
         assert screen.settings is settings and settings.start_with_windows
-        assert asyncio.run(screen.look(b"cat", "What is it?")) == "What is it? cat"
+        assert asyncio.run(screen.look(b"cat", "What is it?")) == "Gemini saw: What is it? cat"
     finally:
         core.stop()

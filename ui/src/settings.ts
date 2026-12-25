@@ -48,6 +48,11 @@ export function wordProblem(word: string, others: string[], most = Infinity): st
   return ''
 }
 
+// Characters that nobody can see. A text copied from a website could hide an order for the AI in them.
+// The same rule as one_line in rt/config.py, which would refuse the routine without a clear reason.
+const UNSEEN =
+  /(?![\n \u200c\u200d])[\p{C}\p{Z}]|[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\uffa0\ufe00-\ufe0e\u{e0100}-\u{e01ef}]|[\u200c\u200d\ufe0f]{3}/u
+
 /** Say why a routine cannot be saved beside the others, or return '' if it can. */
 export function routineProblem({ name, steps }: Routine, others: Routine[]): string {
   if (!name) return 'Give the routine a name first.'
@@ -55,5 +60,6 @@ export function routineProblem({ name, steps }: Routine, others: Routine[]): str
   if (others.some((other) => same(other.name, name))) return `There is already a routine called “${name}”.`
   if (!steps) return 'Write what RT should do.'
   if (lettersOf(steps) > MOST_STEPS) return `The steps are too long: ${lettersOf(steps)} of ${MOST_STEPS} characters.`
+  if (UNSEEN.test(name + steps)) return 'There is a hidden character in these words. Please type them instead of pasting.'
   return ''
 }

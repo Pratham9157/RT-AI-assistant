@@ -20,7 +20,7 @@ from rt.brain.chat_api import SERVICES, ChatAPI
 from rt.brain.claude_code import ClaudeCode
 from rt.brain.context import with_context
 from rt.brain.ollama import Ollama
-from rt.brain.prompt import EYES_PROMPT, SYSTEM_PROMPT
+from rt.brain.prompt import EYES_PROMPT, PICTURES_OFF, PICTURES_ON, SYSTEM_PROMPT
 from rt.brain.provider import AI, LABELS, ProviderFailed, Reply
 from rt.config import ProviderName, Settings
 from rt.events import Error, Event, Message, Provider, StateChanged
@@ -90,9 +90,16 @@ class Brain:
             ais = {"claude_code": ClaudeCode(), **online, "ollama": Ollama()}
         self._ais = ais
         self._past: list[_Request] = []  # Earlier requests, oldest first.
+        self._notes = {note.id for note in notebook.notes}  # Those that existed at the last request.
 
     async def handle(self, text: str) -> str:
         """Do what the user asked and return the reply. Safe to cancel at any point."""
+        # A deleted note must be gone completely, but its text can also be in the conversation. So RT
+        # forgets all of that too.
+        notes = {note.id for note in self._notebook.notes}
+        if self._notes - notes:
+            self._past.clear()
+        self._notes = notes
         # RT's own reply about a web page can repeat orders hidden in that page. While such a reply is
         # still remembered, a new request starts cautious, just as if it had read the page itself.
         turn = Turn(tainted=any(past.turn.tainted for past in self._past))
@@ -107,12 +114,21 @@ class Brain:
             # Also runs when the user presses Stop, so the conversation always stays usable.
             self._remember(request)
 
+    def _instructions(self) -> str:
+        """Say what is true now, because the AI guesses wrong when it has to look it up in its list."""
+        return SYSTEM_PROMPT + (PICTURES_ON if self._settings.pictures_enabled else PICTURES_OFF)
+
+    def _offered(self) -> list[Tool]:
+        """List the actions for the AI. Pictures are left out while the user has them turned off."""
+        pictures = self._settings.pictures_enabled
+        return [tool for tool in TOOLS.values() if pictures or tool.name != "look_at_window"]
+
     async def _work(self, request: _Request) -> str | None:
         """Switch between asking and acting until there is a final answer. None means no AI worked."""
         while True:
             await self._emit(StateChanged(state="thinking"))
             # At the limit the AI gets no more actions, so all it can do is report back.
-            tools = list(TOOLS.values()) if request.actions < self._max_actions else []
+            tools = self._offered() if request.actions < self._max_actions else []
             reply = await self._ask(request, tools)
             if reply is None:
                 return None
@@ -148,14 +164,14 @@ class Brain:
             question = {"role": "user", "content": request.question}
             messages = [*earlier, question, *request.messages[1:]]
             try:
-                return await self._ais[name].ask(SYSTEM_PROMPT, messages, tools)
+                return await self._ais[name].ask(self._instructions(), messages, tools)
             except ProviderFailed as failure:
                 request.failures.append(f"{LABELS[name]} {failure}.")
                 request.providers.pop(0)
         return None
 
     async def look(self, picture: bytes, question: str) -> str:
-        """Ask the first AI that can see one question about a PNG or JPEG picture, and return its words.
+        """Ask the first AI that can see one question about a PNG or JPEG picture. Return who saw it and what.
 
         This question stands alone: no conversation, no notes and no actions go with it. The caller must
         treat the answer as outside text, because it can repeat orders that are written in the picture.
@@ -164,7 +180,9 @@ class Brain:
         for name in self._settings.provider_order:
             if await self._is_set_up(name):
                 try:
-                    return await self._ais[name].look(EYES_PROMPT, question, picture)
+                    words = await self._ais[name].look(EYES_PROMPT, question, picture)
+                    # The names tell the user who got the picture, which may be more than one.
+                    return " ".join([*failures.values(), f"{LABELS[name]} saw: {words}"])
                 except ProviderFailed as failure:  # Also when it has no model that can see.
                     failures[name] = f"{LABELS[name]} {failure}."
         # The user and the AI both read this, so it says what to do.
@@ -183,7 +201,7 @@ class Brain:
                 if name == "ollama":
                     with contextlib.suppress(ProviderFailed):  # The first real request will tell the user.
                         hello = [{"role": "user", "content": "hi"}]
-                        await self._ais[name].ask(SYSTEM_PROMPT, hello, list(TOOLS.values()))
+                        await self._ais[name].ask(self._instructions(), hello, self._offered())
                 return
 
     async def _is_set_up(self, name: ProviderName) -> bool:

@@ -588,14 +588,14 @@ SEEN = ["picture of 7", (b"jpeg", "What is this?")]
 
 def test_an_ai_that_can_see_answers(pc, eyes):
     """The answer is outside text, because a picture can contain words written by anybody."""
-    result, questions = ask("look_at_window", {"name": "paint", "question": "What is this?"})
-    assert result.ok and result.untrusted and questions == [] and pc.log == SEEN
+    result, _ = ask("look_at_window", {"name": "paint", "question": "What is this?"})
+    assert result.ok and result.untrusted and pc.log == SEEN
     assert result.text == "Window: Cat.png - Paint [mspaint]\nA cat on a sofa."
 
 
 def test_the_question_names_the_real_window(pc, eyes):
-    """After outside text RT asks first. The question shows what Windows says, not what the AI wrote."""
-    result, [question] = ask("look_at_window", {"name": "", "question": "What is this?"}, tainted=True)
+    """RT asks each time, because the AI chooses the window. The question shows what Windows says."""
+    result, [question] = ask("look_at_window", {"name": "", "question": "What is this?"})
     assert question == {"name": "Cat.png - Paint", "app": "mspaint", "question": "What is this?"}
     assert result.ok and pc.log == SEEN
 

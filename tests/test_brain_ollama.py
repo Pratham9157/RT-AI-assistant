@@ -193,7 +193,8 @@ def test_ollama_reads_the_instructions_early_only_if_it_answers_first(order, war
     settings = Settings(provider_order=order)
     ais = {"ollama": AI(), "gemini": AI()}
     asyncio.run(Brain(SafetyGate(None), None, settings, EMPTY, ais).warm_up())
-    assert asked == [list(TOOLS.values())] * warmed
+    # The same list as in a real request, or Ollama would have to read everything again.
+    assert asked == [[tool for tool in TOOLS.values() if tool.name != "look_at_window"]] * warmed
 
 
 def test_the_action_list_stays_short():
@@ -214,7 +215,10 @@ def test_a_picture_goes_to_a_model_that_can_see():
     def server(request):
         """Pretend to have these models."""
         if request.url.path.endswith("/tags"):
-            return httpx.Response(200, json={"models": [{"name": name} for name in abilities]})
+            # The first one runs on Ollama's own servers, and "abilities" does not know it. So the test
+            # fails if RT even considers it for a picture.
+            models = [{"name": "eyes:cloud"}, *({"name": name} for name in abilities)]
+            return httpx.Response(200, json={"models": models})
         body = json.loads(request.content)
         if request.url.path.endswith("/show"):
             return httpx.Response(200, json={"capabilities": abilities[body["model"]]})
