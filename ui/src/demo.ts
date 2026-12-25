@@ -1,0 +1,162 @@
+/**
+ * Demo mode (?demo): plays a scripted story that shows every state and every kind of message.
+ *
+ * It exists so anyone can see RT's window without installing the core. It uses made-up data, never
+ * opens a connection, and the window shows a "Demo" label the whole time.
+ */
+import type { Link, Listener } from './connection'
+import { pretendSettings } from './demoSettings'
+import type { Action, Approval, Args, RtState } from './events'
+
+/** Thrown inside the script to leave it when the demo stops or restarts. */
+class Stopped extends Error {}
+
+/** Start the demo. It offers the same functions as a real connection. See main.tsx for `kind`. */
+export function startDemo(listener: Listener, kind: string): Link {
+  const settings = pretendSettings(listener.onEvent, kind)
+  let run = 0 // Goes up on every stop, so an older script notices that it is no longer wanted.
+  let ids = 0
+  let answerQuestion: ((approved: boolean) => void) | null = null
+
+  /** Play the whole story again and again, until stopped. */
+  async function play(): Promise<void> {
+    const mine = ++run
+    const { onEvent } = listener
+
+    /** Wait, then stop the script if the demo was stopped in the meantime. */
+    const wait = async (seconds: number) => {
+      // The story also waits while a new user is being welcomed or a wake word is recorded.
+      do await new Promise((resolve) => setTimeout(resolve, seconds * 1000))
+      while (mine === run && settings.busy())
+      if (mine !== run) throw new Stopped()
+    }
+    /** Change RT's state. */
+    const be = (state: RtState) => onEvent({ type: 'state', state })
+    /** Add a line of conversation. */
+    const say = (role: 'user' | 'rt', text: string) => onEvent({ type: 'message', role, text })
+
+    /** Send made-up loudness that rises and falls like speech. */
+    const sound = async (seconds: number) => {
+      for (let t = 0; t < seconds; t += 0.05) {
+        const syllables = Math.abs(Math.sin(t * 9)) * (0.55 + 0.45 * Math.sin(t * 2.3))
+        onEvent({ type: 'level', value: 0.08 + 0.85 * syllables })
+        await wait(0.05)
+      }
+      onEvent({ type: 'level', value: 0 })
+    }
+    /** The user speaks, and RT shows what it heard. */
+    const hear = async (text: string) => {
+      be('listening')
+      await sound(2.4)
+      say('user', text)
+      await wait(0.3)
+      be('thinking')
+      await wait(4)
+    }
+    /** RT replies aloud. */
+    const reply = async (text: string) => {
+      say('rt', text)
+      be('speaking')
+      await sound(1.5 + text.length * 0.07)
+      be('idle')
+      await wait(2)
+    }
+    /** Pretend to run one action. */
+    const act = async (tool: string, args: Args, result: string, status: Action['status'] = 'done', id = `demo-${++ids}`) => {
+      const action = { type: 'action', id, tool, args } as const
+      be('acting')
+      onEvent({ ...action, status: 'running', result: '' })
+      await wait(2.4)
+      onEvent({ ...action, status, result })
+      await wait(0.9)
+    }
+    /** Ask first. If the viewer does not answer, the demo answers by itself after a while. */
+    const ask = async (tool: string, args: Args, reason: Approval['reason'], result: string, usual: boolean) => {
+      const id = `demo-${++ids}`
+      be('asking')
+      onEvent({ type: 'approval', id, tool, args, reason, expires_in: 30 })
+      const approved = await new Promise<boolean>((resolve) => {
+        answerQuestion = resolve
+        setTimeout(resolve, 7000, usual)
+      })
+      answerQuestion = null
+      if (mine !== run) throw new Stopped()
+      onEvent({ type: 'approval_closed', id, approved })
+      if (approved) await act(tool, args, result, 'done', id)
+      else onEvent({ type: 'action', id, tool, args, status: 'denied', result: '' })
+    }
+
+    try {
+      for (;;) {
+        // Gujarati: open an app.
+        onEvent({ type: 'provider', name: 'Claude Code', note: '' })
+        be('idle')
+        await wait(3)
+        await hear('ક્રોમ ખોલો')
+        await act('open_app', { name: 'chrome' }, 'Chrome is open.')
+        await reply('ક્રોમ ખુલી ગયું છે. બીજું કંઈ કરું?')
+
+        // Hindi: find a file, switch to another AI, and delete after asking.
+        await hear('मेरी पुरानी रिपोर्ट ढूँढकर हटा दो')
+        onEvent({
+          type: 'provider',
+          name: 'Gemini',
+          note: 'Claude Code reached its limit, so Gemini is continuing.',
+        })
+        await act('find_files', { name: 'रिपोर्ट' }, 'Found 1 file: रिपोर्ट मसौदा 2.docx')
+        await ask(
+          'delete_file',
+          { path: 'C:\\Users\\Demo\\Documents\\रिपोर्ट मसौदा 2.docx' },
+          'risky',
+          'Moved to the Recycle Bin.',
+          true,
+        )
+        await reply('हो गया। पुरानी रिपोर्ट अब रीसायकल बिन में है।')
+
+        // English: a web page fails once, then RT has read outside text and must ask.
+        await hear('Read the recipe on example.com and save it on my Desktop')
+        await act('read_web_page', { url: 'https://example.com/recipe' }, 'The page took too long to answer.', 'failed')
+        onEvent({ type: 'error', text: 'example.com did not answer. RT is trying once more.' })
+        await act('read_web_page', { url: 'https://example.com/recipe' }, 'Read 420 words about lemon rice.')
+        await ask(
+          'create_file',
+          { path: 'C:\\Users\\Demo\\Desktop\\lemon rice.txt', content: 'Lemon rice\n\n1. Cook the rice.\n2. Add lemon.' },
+          'after_untrusted_text',
+          'Saved.',
+          false,
+        )
+        await reply('The recipe is lemon rice. I did not save it, because the answer was no.')
+        await wait(3)
+      }
+    } catch (error) {
+      if (!(error instanceof Stopped)) throw error
+    }
+  }
+
+  listener.onConnection('demo', null)
+  settings.show()
+  void play()
+
+  return {
+    /** React to the viewer's buttons without pretending that anything real happened. */
+    send(message) {
+      if (settings.handle(message)) return true
+      if (message.type === 'answer') answerQuestion?.(message.approved)
+      else if (message.type === 'stop') {
+        run++ // Ends the script at its next step.
+        listener.onEvent({ type: 'state', state: 'idle' })
+        listener.onEvent({ type: 'error', text: 'Demo stopped. Reload the page to play it again.' })
+      } else {
+        listener.onEvent({ type: 'error', text: 'This is only a demo, so RT cannot hear or do anything.' })
+      }
+      return true
+    },
+    /** Nothing to reconnect to. */
+    retry() {},
+    /** End the script. */
+    close() {
+      run++
+      settings.handle({ type: 'stop' })
+    },
+  }
+}

@@ -1,0 +1,438 @@
+# Development log
+
+Every change in the order it happened, oldest first. Times are local.
+
+## 1. Skills installed: 2026-12-25 19:16
+
+- **Files:** `.claude/skills/` (34 skills), `.claude/settings.json`, `.claude/CLAUDE.md`, `CLAUDE.md`
+- **What:** Ponytail and Agent Skills (addyosmani) copied into this project, and Graphify
+  0.9.133 installed as a command with its project skill.
+- **Why:** Requested by the owner. Installed for this project only.
+- **Note:** Graphify also added hooks to `.claude/settings.json` that run before searches and
+  file reads, and its folder was added to the Windows user PATH. Ponytail's optional hooks
+  were not installed.
+- **Checked:** Looked for scripts and network calls inside the installed skills.
+
+## 2. Risky ideas tested before planning: 2026-12-25
+
+- **Files:** none in the project. Test scripts were temporary.
+- **What:** Tried the wake word, voices, library support, and Claude Code as RT's brain.
+- **Why:** To base the plan on results instead of guesses.
+- **Checked:** Results are in decisions 002 and 003, and in PLAN.md section 5.
+
+## 3. Plan written: 2026-12-25 19:44
+
+- **Files:** `docs/PLAN.md`
+- **What:** Goals, design, safety rules, risks, window design, council and build order.
+
+## 4. Council, decisions and log created: 2026-12-25 19:45
+
+- **Files, in order:** `.claude/agents/` (6 agents), `docs/decisions/001` to `003`,
+  `.gitignore`, `docs/DEVLOG.md`
+- **What:** One definition per council member, three decision records, this log, and a list
+  of files that must not be published.
+- **Why:** So each agent has a clear area, and choices can be traced later.
+
+## 5. M0 Foundation: 2026-12-25 19:46 to 19:51
+
+- **Files, in order:** `pyproject.toml`, `rt/__init__.py`, `rt/brain/__init__.py`,
+  `rt/voice/__init__.py`, `rt/tools/__init__.py`, `rt/tools/registry.py`, `rt/events.py`,
+  `rt/safety.py`, `rt/server.py`, `rt/config.py`, `tests/__init__.py`, `tests/test_safety.py`,
+  `tests/test_server.py`, `tests/test_config.py`, `docs/PLAN.md`
+
+| File | What it does | Why |
+|---|---|---|
+| `rt/tools/registry.py` | Lists the actions RT can do and checks their arguments | The AI can only request actions we wrote |
+| `rt/events.py` | Defines each message between the core and the window | Both sides need one exact definition |
+| `rt/safety.py` | Checks, asks about and runs every action | The AI may misunderstand or be tricked |
+| `rt/server.py` | Local server with host, page and secret checks | A website must not be able to control the PC |
+| `rt/config.py` | Saves settings, and keeps API keys in Credential Manager | Keys must never reach GitHub |
+
+- **Problems found and fixed**
+  1. Eleven server tests failed because the test client used the host name `testserver`, which
+     RT refuses. The tests now use the real address.
+  2. The "other websites are refused" tests had passed for the wrong reason: the host check
+     stopped them first. They now check the exact refusal code.
+  3. With the secret check removed, one test waited forever. It now fails at once.
+- **Checked:** 51 tests pass. Six protections were removed one at a time in a copy (host, page,
+  secret, risky actions, outside text, late answers), and the tests failed each time.
+- **Offline speech measured:** Vosk small models, Hindi 0.92 and Gujarati 0.84 similarity on
+  computer-generated clips. Whisper "small" was not measured, because its download did not finish.
+
+## 6. Parts joined together: 2026-12-25 19:53
+
+- **Files, in order:** `rt/config.py`, `rt/app.py`, `tests/test_app.py`
+- **What:** `rt/app.py` decides what happens when the user types, speaks, clicks or interrupts.
+  New settings: wake word on or off, the wake words, and the spoken language.
+- **Why:** The brain, voice, window and safety gate know nothing about each other, so each can be
+  tested and replaced alone. The microphone stays off until the user chooses to use it.
+- **Checked:** 60 tests passed, using stand-ins for the parts still being built.
+
+## 7. AI brain, by brain-engineer: finished 2026-12-25 20:00
+
+| File, in order | What it does | Why |
+|---|---|---|
+| `rt/brain/provider.py` | Shared shape for every AI's answer and failures | The loop treats all AIs the same |
+| `rt/brain/prompt.py` | RT's instructions | Easy to improve without touching code |
+| `rt/brain/chat_api.py` | Connects to Gemini, Groq, Grok and Ollama | They share one API style, so one adapter is enough |
+| `rt/brain/claude_code.py` | Starts the user's own Claude Code | See decision 002 |
+| `rt/brain/loop.py` | Plans, acts, checks results, and switches AI on failure | The core of RT |
+| `tests/test_brain_*.py` | Tests for all of the above | |
+
+- **Checked:** 50 tests passed. One real request through Claude Code, typed in Gujarati with English
+  letters, ran two harmless fake actions once each and got a reply in Gujarati script in 8.7 s.
+- **Not checked:** Gemini, Groq and Grok have not been tried live, because there are no keys yet.
+- **Found:** The local model `llama3.2:3b` is too weak for this. It sent a number as text, which the
+  safety gate refused.
+
+## 8. Security gap closed: 2026-12-25 20:05
+
+- **Files, in order:** `rt/brain/loop.py`, `tests/test_brain_loop.py`, `rt/tools/registry.py`, `docs/PLAN.md`
+- **Problem:** Web page text was removed after each request, but RT's own reply about the page
+  stayed in memory. Orders hidden in a page could have reached the next request that way.
+- **Fix:** RT stays cautious for the next two requests after reading outside text, then forgets that
+  text. Harmless actions such as volume no longer ask at all.
+- **Known limit:** A reply that repeats an earlier reply about a page is not tracked. Risky actions
+  always ask, so this affects only smaller ones. It is marked in the code.
+- **Checked:** 92 tests pass. The new test fails when the protection is removed.
+
+## 9. PC controls, by system-engineer: finished 2026-12-25 20:08
+
+| File, in order | What it does | Why |
+|---|---|---|
+| `rt/tools/files.py` | Find, open, create, move, copy, delete and organise files | All paths pass one check, `safe_path()`, that keeps RT inside the user's folders |
+| `tests/test_tools_files.py` | Attacks on paths, links, overwriting and executables | |
+| `rt/tools/web.py` | Search, open sites, play YouTube, read a page | Checks each redirect, so a page cannot lead RT into the home network |
+| `tests/test_tools_web.py` | Private addresses, redirects, size and time limits | |
+| `rt/tools/system.py` | Apps, windows, volume, brightness, media, power, commands | |
+| `tests/test_tools_system.py` | Tests with Windows calls replaced by fakes | |
+| `tests/test_tools_risk.py` | The agreed risk level of all 31 actions | Changing a risk level by accident fails the tests |
+
+- **Changed in review:** `cancel_power` is now SAFE. A shutdown is counting down at that moment, and
+  asking first could use up the time left to cancel it.
+- **Not run for real yet:** opening and closing apps, arranging windows, setting volume and
+  brightness, media keys, lock, sleep, restart, shutdown, opening files or the browser, and
+  sending files to the Recycle Bin.
+
+## 10. Brain and controls tried together: 2026-12-25 20:09
+
+- **Files:** `rt/tools/system.py`, `tests/test_tools_risk.py`. The test script was temporary.
+- **What:** Six real requests in Hindi, Gujarati and English through Claude Code (Haiku), with all 31
+  actions available. Every action was a fake except reading the battery and system status.
+- **Result:** Sensible choices in all six, and it asked before shutting down. The delete request
+  searched first and stopped, because the fake search returned no names, so deleting is untested.
+- **Speed:** 6.3 to 7.2 s for five requests, and 13.6 s for the one that searched. Too slow for
+  voice, so this needs work.
+
+## 11. Simple commands made faster: 2026-12-25 20:10
+
+- **Files, in order:** `rt/brain/provider.py`, `rt/brain/claude_code.py`, `rt/brain/loop.py`,
+  `tests/test_brain_claude_code.py`, `tests/test_brain_loop.py`
+- **Problem:** Claude was asked twice for every command: once to plan, and again just to say "done".
+- **Fix:** Claude can mark a plan as complete and prepare RT's reply with it. RT uses that reply only
+  if every action worked and none returned outside text. Otherwise it asks again as before.
+- **Why it is safe:** RT still never says "done" about something that failed or was refused.
+- **Result:** Simple commands took 3.3 to 4.5 s, down from 6.3 to 7.2 s. Questions that need a result
+  still take two steps: the battery question took 9.0 s, and 6.6 s in the earlier run.
+- **Checked:** 55 brain tests pass, 4 of them new. The same kind of real test as step 10, with fake actions.
+- **Still to do:** Only Claude Code uses this. The other AIs have not been timed.
+
+## 12. Window, by ui-engineer: finished 2026-12-25 20:23
+
+| File in `ui/`, in order | What it does | Why |
+|---|---|---|
+| `package.json`, `tsconfig.json`, `vite.config.ts`, `index.html`, `public/` | Project setup | The build adds a rule that stops injected text from running as code |
+| `src/fonts/` | Anek fonts for all three scripts | Bundled, so the window works offline |
+| `src/events.ts` | Copy of the messages in `rt/events.py` | Both sides must match |
+| `src/text.ts` | Finds the script of a text and marks hidden characters | Tricks in file names become visible |
+| `src/state.ts` | How each event changes the window | Kept apart from drawing, so it can be tested |
+| `src/connection.ts` | Connects with the secret, and reconnects | |
+| `src/describe.ts` | Plain titles such as "Opening Chrome" | |
+| `src/orb/` | The orb, drawn from letters of all three scripts | RT's identity |
+| `src/style.css`, `src/icons.tsx`, `src/components/` | Look, icons, conversation, action cards, approval, input | |
+| `src/App.tsx`, `src/main.tsx`, `src/demo.ts` | Layout, start-up, demo mode | |
+| `THIRD_PARTY.md`, `screenshots/` | Licences and pictures of each state | |
+
+- **Checked by its author:** 26 tests, 30 checks in Edge against the real server, no accessibility
+  problems found by axe, and about 60 frames per second on this PC in headless Edge.
+- **Not checked:** a real screen reader, and real Hindi and Gujarati keyboards.
+- **Design references:** Motion Primitives, Watermelon and Haikei could not be opened and Manus was
+  not tried, so nothing was copied from them.
+
+## 13. Problems found by the ui-engineer, fixed: 2026-12-25 20:38
+
+- **Files, in order:** `rt/app.py`, `rt/server.py`, `rt/safety.py`, `tests/test_app.py`,
+  `tests/test_server.py`, `tests/test_safety.py`
+
+| Problem | Fix |
+|---|---|
+| **Privacy:** pressing Stop while listening left the microphone open | Stop now closes it. It opens again only if the wake word is on |
+| "Listening" stayed on screen after a spoken yes or no | An answer now updates the state |
+| A window that reconnected missed an open question | The server sends the state and open questions again |
+| A stopped action never got a final status | It now shows "Stopped. This may already have happened." |
+
+## 14. RT starts as an app: 2026-12-25 20:41
+
+- **Files:** `rt/__main__.py`
+- **What:** `python -m rt` starts the server and the window. `--text-only` leaves out the voice.
+- **Checked:** The real app in a hidden WebView2 window with real Claude, and all actions faked except
+  system status. It answered a battery question in Gujarati (8.1 s), asked before a shutdown (3.8 s),
+  and accepted a "no" (4.0 s).
+- **Found:** The first run seemed to hang for 30 s after "No". The window ignores clicks until a
+  question is really on screen, and the test window was hidden, so the question timed out. That is
+  correct, but it means RT must bring its window forward when it asks. It now does.
+- **Not checked:** bringing a hidden or minimised window forward has not been tried on screen.
+- **On the owner's PC only:** Claude Code was turned on in `%APPDATA%\RT\settings.json`.
+
+## 15. Voice, by voice-engineer: finished 2026-12-25 20:38
+
+| File, in order | What it does | Why |
+|---|---|---|
+| `rt/voice/audio.py` | The only file that touches the microphone and speakers | Tests replace it, so they never record anyone |
+| `rt/voice/models.py` | Downloads speech models once and checks their fingerprints | A changed or broken download is refused |
+| `rt/voice/speaker.py` | Speaks replies, choosing the voice by script | Starts with the first sentence, so there is less waiting |
+| `rt/voice/transcribe.py` | Speech to text: Groq, then Gemini, then Vosk offline | Works without a key, better with one |
+| `rt/voice/wake.py` | Typed and recorded wake words | See decision 003 |
+| `rt/voice/listener.py` | Microphone, commands, and ignoring RT's own voice | RT must not answer its own questions |
+| `tests/test_voice_*.py` | 86 tests | |
+
+**Results with computer-generated voices**
+
+| Wake word "RT", new sentences | Calls heard | Wrong wakes on hard near-misses |
+|---|---|---|
+| Quiet | 15 of 16 | 4 of 17 |
+| With noise (15 dB) | 11 of 16 | 4 of 17 |
+
+- One rule was changed after seeing the noisy results on these sentences: "RP" is no longer accepted.
+- **Recorded wake words** (one Hindi, one Gujarati): 4 of 4 heard, and no wrong wakes in 80 checks.
+  With loud noise (8 dB), 0 of 4 were heard.
+- **Interrupting RT by saying "RT"** is unreliable: 7 to 10 of 16. The button always works.
+- **Offline, with automatic language:** all 3 Gujarati commands were taken for Hindi. Gujarati
+  speakers without an online key should choose Gujarati in the settings.
+- **Not checked:** real voices, microphones, speakers and rooms, and Groq and Gemini with real keys.
+- **Privacy note for users:** Google may use speech sent on Gemini's free tier to improve its products.
+
+## 16. Voice connected: 2026-12-25 20:47
+
+- **Files, in order:** `rt/app.py`, `rt/__main__.py`, `rt/voice/listener.py`, `tests/test_app.py`,
+  `tests/test_voice_listener.py`
+- **Spoken approvals:** if the request was spoken, RT asks aloud in the same language and listens for
+  yes or no. If it was typed, RT asks only on screen and leaves the microphone closed.
+- **Unclear answers** never count as yes or as a new request. RT asks again until time runs out.
+- **Lost microphone:** reported separately now, so RT no longer stays stuck on "Listening".
+- **Text-only mode:** the microphone button now explains why it does nothing.
+- **Checked:** 19 tests for joining the parts, 8 of them new, and the voice tests.
+
+## 17. Security review, and its 11 findings fixed: 2026-12-25
+
+The security-reviewer tried to break into RT and changed nothing. None of the findings were critical.
+
+| # | What was wrong | Fix | Where |
+|---|---|---|---|
+| 1 | RT's spoken question could leave out part of a command | Only four simple actions are described aloud; the rest need the screen | `rt/app.py` |
+| 2 | Any voice in the room could approve a typed request | A spoken yes counts only for a spoken request, and never on a locked PC | `rt/app.py`, `rt/tools/system.py` |
+| 3 | Words said just before a question could answer it | Half-heard sound is dropped when a question appears | `rt/app.py` |
+| 4 | A question RT failed to say could still be approved by voice | A yes counts only after RT has really spoken | `rt/app.py` |
+| 5 | A single "okay" counted as yes | A full phrase is needed, and nothing with a question mark counts | `rt/safety.py` |
+| 6 | RT could forget to be careful while it still remembered a web page | It stays careful until the page is forgotten | `rt/brain/loop.py` |
+| 7 | Requests sent quickly could run after Stop | Requests wait for each other, and Stop reaches all of them | `rt/app.py` |
+| 8 | A risky action after reading a web page showed the milder warning | The stronger warning is shown | `rt/safety.py` |
+| 9 | Users were not told that replies go to Microsoft's voices | New setting, and a table in PLAN.md section 4 | `rt/config.py` |
+| 10 | Stop did not cancel a shutdown that was counting down | It does now, without needing an AI | `rt/app.py`, `rt/tools/system.py` |
+| 11 | Addresses with look-alike letters looked genuine | They are refused, and the real address is shown | `rt/tools/web.py` |
+
+- **Checked:** each fix was removed in a copy of the project, one at a time, to see whether a test
+  notices. Four were not noticed at first. One of those tests could never fail, because RT itself
+  caught its error. The tests were improved, and now notice all of them.
+
+## 18. The complete voice loop: 2026-12-25
+
+- **Files, in order:** `rt/app.py`, `rt/voice/speaker.py`, `rt/voice/transcribe.py`, `rt/safety.py`,
+  `tests/test_app.py`, `tests/test_voice_speaker.py`, `tests/test_voice_transcribe.py`
+- **How it was tested:** computer-made voices were played into a pretend microphone, with the real
+  wake word, speech recognition, Claude, safety rules and online voices. Actions were pretend.
+- **Result:** RT woke for all 8 requests in the final runs. All 5 full answers were understood in
+  three languages. "Okay" and a single "हाँ" were asked again and approved nothing.
+- **Slow questions:** Microsoft's voices add about 0.9 s of silence to each sentence. It is now cut
+  to 0.25 s, so RT listens 7.7 s after a question appears instead of 10.3 s. People also have
+  60 seconds to answer, not 30.
+- **Gujarati without an online key:** it was almost always recognised as Hindi, because the Gujarati
+  model gives lower scores to everything. A correction was chosen on 32 recordings, then tested on
+  40 new ones: 17 of 20 Gujarati right (1 before), and 15 of 20 Hindi right (20 before).
+- **Also fixed:** a sentence that only the Gujarati model understood was thrown away.
+- **Known limits:** the first sound came 5 to 12 s after the user stopped speaking. Most of that is
+  waiting for Claude (3 to 4 s per question) and the online voice (1.3 to 3 s). English spoken with an
+  Indian accent is sometimes taken for Hindi. Both should improve with a Groq key, which is untested.
+
+## 19. Settings, core side: 2026-12-25 21:21
+
+| File, in order | What changed | Why |
+|---|---|---|
+| `rt/config.py` | Keys can be removed, and wake words have limits | An empty wake word would match everything |
+| `rt/events.py`, `ui/src/events.ts` | 2 new events and 5 new requests | The contract between core and window |
+| `rt/preferences.py` | New. Saves settings and keys, and records wake words | Keeps this out of `rt/app.py` |
+| `rt/voice/listener.py` | Reads the shared settings, and a recording can be stopped | Changes work without restarting RT |
+| `rt/server.py` | A new window receives the settings and earlier problems | Problems at the start were never shown |
+| `rt/app.py` | RT starts even if there is no microphone | With the wake word on, it did not start at all |
+| `rt/brain/loop.py`, `rt/__main__.py` | Report which AIs are ready, and join the parts | |
+| `tests/test_preferences.py` and others | 15 new tests | |
+
+- **Keys:** the window can save or remove a key but never gets it back, only whether one exists. Error
+  messages leave out details, because those could repeat the key.
+- **Checked:** 449 Python tests passed. The real core answered the window's requests, and the owner's
+  settings file was not changed. Recording has not been tried with a real microphone.
+
+## 20. RT can read and use the screen (M4): 2026-12-25 21:31
+
+- **Files, in order:** `rt/tools/screen.py` (new), `rt/tools/system.py`, `rt/__main__.py`,
+  `tests/test_tools_screen.py` (new), `tests/test_tools_risk.py`, `tests/test_tools_system.py`
+- **What:** 5 new actions, so RT now has 36.
+
+| Action | Risk | Why |
+|---|---|---|
+| `read_screen` | Safe, but marked as outside text | After reading, everything that changes something asks first |
+| `scroll` | Safe | Easy to undo |
+| `type_text` | Changes | Never presses Enter, so it cannot send or run anything |
+| `type_and_enter` | Risky | Can send a message, so the user sees the full text first |
+| `click` | Risky | A button can do anything |
+
+- **How:** Windows keeps a list of all buttons, boxes and text for screen readers. Using names from
+  that list is faster and more exact than guessing a position in a picture.
+- **Tried with real windows:** an invisible window with normal controls, and an invisible web page.
+  Reading took 0.08 to 0.8 s and clicks about 0.04 s. The mouse and focus never moved.
+- **Tried with the real Claude,** which could see only the test page: 12 requests in three languages.
+  Nine did what was asked. One wrongly said it could not. In two, the window's title changed
+  halfway, so the click failed, and Claude asked before trying again.
+- **Fixed because of that:** RT now recognises a window after its title changes, as in "Inbox (3)"
+  and "Inbox (4)", and when the AI copies the app's name along with the title.
+- **Also fixed:** the first version refused correct Hindi and Gujarati text that contains an
+  invisible joining letter, such as in "क्‍ष".
+- **Checked:** 29 new tests. All 478 Python tests passed.
+- **Not checked:** real typing, because it would have gone into the owner's open window. Menus that
+  open as separate windows are not read yet, and neither are apps that show only pictures.
+
+## 21. Keyboard shortcut, a better Ollama, and preparing for GitHub: 2026-12-25 21:38
+
+| File, in order | What changed | Why |
+|---|---|---|
+| `.github/workflows/checks.yml` | New. GitHub runs all checks on every change | Mistakes are found before others get them |
+| `pyproject.toml` | Names two libraries RT used without saying so | They only came along with other libraries |
+| `README.md` | New | For people who find the project on GitHub |
+| `rt/shortcut.py`, `rt/__main__.py` | Ctrl + Win + R makes RT listen from any app | Planned for M2 but missing |
+| `rt/brain/ollama.py` | New. Uses Ollama's own interface | See below |
+| `rt/brain/chat_api.py`, `rt/brain/loop.py` | Ollama's parts moved out, and it can prepare at the start | |
+| `rt/tools/registry.py` | The list of actions sent to every AI is shorter | Every question includes it, and free AIs have limits |
+| `tests/test_shortcut.py`, `tests/test_brain_ollama.py` | New tests | |
+
+- **Problem found:** by default Ollama gives a model 4,096 tokens on a normal PC. RT's instructions took
+  3,329 of them, which left almost no room for a conversation. RT now asks for 8,192.
+- **Tried for real** with `llama3.2:3b` on the owner's PC: 5 of 5 commands were right, including one in
+  Hindi and one in Gujarati, in 1.5 to 3 s each. The first answer took 42 s, so RT now does this step at
+  the start if Ollama is the first AI. For a general question the model wanted to open a web page.
+- **Small models write numbers as text,** such as "30". RT refused that. It is now corrected before the
+  safety check.
+- **Checked:** a clean installation in another folder, without settings or speech models, passed all
+  478 tests of that moment with Python 3.11 and with 3.13. Windows accepted the shortcut.
+- **Not checked:** the GitHub checks have not run on GitHub yet, and nobody has pressed the shortcut.
+
+## 22. The Settings screen, by ui-engineer, and a tidy-up: 2026-12-25 21:42
+
+| File, in order | What changed | Why |
+|---|---|---|
+| `ui/src/settings.ts` | New. Rules for editing settings, without any drawing | Can be tested alone |
+| `ui/src/state.ts`, `ui/src/App.tsx` | Remember the settings, and open and close the screen | |
+| `ui/src/components/controls.tsx` | New. The switch and other small parts | Both halves of the screen use them |
+| `ui/src/components/AiSettings.tsx` | New. Order of the AIs, and their keys | |
+| `ui/src/components/VoiceSettings.tsx` | New. Language, spoken replies and wake words | |
+| `ui/src/components/SettingsScreen.tsx` | New. Joins both, and welcomes a new user | |
+| `ui/src/demoSettings.ts`, `ui/src/demo.ts`, `ui/src/main.tsx` | Settings in the demo. New: `?demo=first-run` and `?demo=no-voice` | Everything can be seen without the core |
+| `ui/src/orb/Orb.tsx`, `ui/src/icons.tsx`, `ui/src/style.css` | The orb stays beside the settings, new icons and styles | |
+| `ui/src/settings.test.ts`, `ui/src/components/SettingsScreen.test.tsx` | New tests | |
+| `ui/src/describe.ts`, `ui/src/components/CommandBar.tsx` | Titles for the 5 screen actions, and the shortcut in the microphone's hint | Added by the lead developer after entries 20 and 21 |
+| `rt/voice/wake.py` | Removed `unknown_words` | An audit found that only a test used it |
+| `ui/screenshots/` | 10 new pictures, older ones retaken | |
+
+- **A key is only in the text box until it is saved.** Then the box is emptied. The window never stores it.
+- **Checked by ui-engineer:** 112 checks in a hidden Edge window, and 14 accessibility scans without a
+  problem. It also broke 14 rules on purpose to see if the tests notice. One was missed, so that test was
+  improved.
+- **Checked by the lead developer:** the complete app in a hidden window, as a new user, with temporary
+  settings and a pretend key store. The welcome appeared once, the key was saved and was nowhere in the
+  page, and several quick changes were all kept.
+- **A wrong promise, found while tidying up:** the screen said typed wake words may use any of the three
+  scripts. The real speech model knows only English words, so "जागो" can only be recorded. The text now
+  says so.
+- **Known limit:** error messages from the core are only in English.
+
+## 23. Second security review, and its 9 findings fixed: 2026-12-25 22:04
+
+The security-reviewer tried to break everything from entries 18 to 22. It found one serious problem.
+
+| Finding | Fix | File |
+|---|---|---|
+| **Serious:** the user approved a click in one window, and RT clicked in another. A page could change itself while the question was open, or copy the title of Word | RT finds the button before asking, shows what Windows says about it, and uses only that one | `rt/safety.py`, `rt/tools/registry.py`, `rt/tools/screen.py`, `rt/tools/system.py` |
+| "Delete #2" became another mail's button when new mail arrived | Same fix. The question also shows the text beside the button | `rt/tools/screen.py` |
+| `type_text` could prepare a command without asking, and a later question did not show it | Typing always asks. Enter is pressed only if the box holds exactly the approved text | `rt/tools/screen.py` |
+| Ollama's conversation could go through a proxy, or to a model on Ollama's servers | RT connects directly, and skips online models | `rt/brain/ollama.py`, `rt/brain/loop.py` |
+| "Thinking" could replace "Listening" while the microphone was on. After the wake word, RT could stay minimised | "Listening" always wins, and the window comes forward | `rt/app.py`, `rt/events.py` |
+| A web page could make RT minimise its own window | Refused | `rt/tools/system.py` |
+| Two copies of RT could press each other's buttons | Only one can run | `rt/__main__.py` |
+| The AI could read a password that was made visible | Recognised by the name of the box, with a limit described in the plan | `rt/tools/screen.py` |
+| Long names were cut without a sign, and "--5" as a number stopped a request | "…" at the end, and the AI is told about its mistake | `rt/tools/screen.py`, `rt/brain/ollama.py` |
+
+- **The new idea, `aim`:** an action can name a function that finds its target. The safety gate calls it
+  before asking, shows `target.shown` instead of the AI's words, and gives the target to the action.
+- **Why it works:** Windows numbers everything on the screen. Measured on a real web page: a button kept
+  its number when the list above it grew, and a new page with the same title and button got new numbers.
+  The browser also tells the page's real address.
+- **Also changed:** while the user is speaking to RT, it no longer reads an earlier reply aloud, because
+  it would hear itself.
+- **Found while testing the whole app again:** if a key was saved while RT was still checking the AIs,
+  the window could say "Key removed." and the older check could undo "Ready". Fixed in
+  `rt/preferences.py` and `ui/src/components/AiSettings.tsx`.
+- **Tried with the real Claude** on an invisible page. Three of six requests went wrong: it copied RT's
+  note in "News (on)", said that it could not read the screen, and once took too long. RT now
+  accepts a copied line, and `rt/brain/prompt.py` explains that work happens in steps. After that, the
+  same three requests worked, four times out of four.
+- **Corrected:** the README and the plan promised a little too much in four places.
+- **Checked:** new tests for every finding. Each of 34 new rules was removed on purpose, and every time
+  a test failed, after one test was improved. On a real page in an invisible window, RT clicked the
+  approved "Delete" although it had moved, and did nothing when the page was replaced.
+- **Not checked:** real typing, and apps that reuse one number for different things. For those, RT also
+  compares the names and the text beside the button.
+
+## 24. The fixes were attacked again: 2026-12-25 22:14
+
+The security-reviewer tried to get past the fixes of entry 23, on real web pages in its own invisible
+window. The old attacks failed. It found these smaller gaps in the new design:
+
+| Gap | Fix | File |
+|---|---|---|
+| The question could name the wrong website, because RT took the first page in the window | RT walks up from the button to the page that holds it, and also names the pages around that one | `rt/tools/screen.py` |
+| Titles that differed only in digits counted as the same window. A phone number can be a title | Only the number of unread messages, as in "Inbox (3)", may change | `rt/tools/screen.py` |
+| A chat could change from Anita to Boss while "Send" stayed the same button | The text beside a button is always shown and compared. A clock may tick, or "Skip" in a video would never work | `rt/tools/screen.py` |
+| A switch could change during the question, and the click then did the opposite | The question shows whether it is on | `rt/tools/screen.py` |
+| "Close Notepad" could close a web page with "Notepad" in its title | `close_app` also uses `aim`, and shows the real app | `rt/tools/system.py`, `rt/app.py` |
+| A second RT could start if the first one ran as administrator | Refused | `rt/__main__.py` |
+| Small: things without a number, "passphrase" boxes, and window titles in an error message | Refused, recognised, and removed | `rt/tools/screen.py` |
+
+- **Also fixed:** Windows often stops a program in the background from coming forward, so a question could
+  stay hidden. RT now puts its window on top without taking the cursor. Before, it also undid a
+  maximised window each time.
+- **Tried first:** whether a page can invent a part with the address of a bank. It cannot, because
+  browsers give an address only to real pages.
+- **Checked:** the reviewer's six attacks on real pages were repeated. Four did nothing now, and in the
+  other two the question showed the truth. Two invisible windows changed places without moving the focus.
+- **Not checked:** RT's real window in front of other apps, Firefox, and Windows' own Settings.
+
+## 25. Licence and Git: 2026-12-25 22:20
+
+| File, in order | What changed | Why |
+|---|---|---|
+| `LICENSE` | New. The MIT licence, chosen by the owner | Without a licence, nobody else may legally use or change the code |
+| `pyproject.toml`, `ui/package.json`, `README.md` | Name the licence | Tools and visitors look there |
+| `.gitattributes` | New. The same line endings on every PC | Otherwise Git can show a whole file as changed |
+
+- **Git starts here.** Everything up to this entry is the first commit. From now on, each entry in this log
+  has its own commit, so the exact changes can be seen next to the explanation.
+- **Checked before the first commit:** the files contain no keys, email addresses or personal folders.

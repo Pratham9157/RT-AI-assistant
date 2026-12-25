@@ -1,0 +1,128 @@
+# RT
+
+A voice and text assistant that controls a Windows PC. You can talk or type to it in **Hindi, Gujarati and English**, and it answers in the same language.
+
+![RT opening Chrome after a Gujarati request](ui/screenshots/full-5-acting.png)
+
+| You say | RT does |
+|---|---|
+| "ક્રોમ ખોલો" | Opens Chrome |
+| "मेरी बैटरी कितनी है?" | Checks and tells you |
+| "Find my resume in Documents" | Searches your files |
+| "Play some lo-fi on YouTube" | Opens a matching video |
+| "What does this page say?" | Reads the window you are using |
+| "Delete old-notes.txt" | **Asks first**, then moves it to the Recycle Bin |
+
+> **RT is young.** It has been tested with computer-made voices, test windows and pretend actions, and barely in daily use. Groq, Gemini and Grok have not been tried with real keys. Start with harmless requests.
+
+## Install
+
+You need Windows 10 or 11, [Python](https://www.python.org/downloads/) 3.11 or newer, and [Node.js](https://nodejs.org/) 22 or newer.
+
+```powershell
+git clone <address of this repository>
+cd <the new folder>
+
+# The core
+py -m venv .venv
+.venv\Scripts\python -m pip install -e .
+
+# The window
+cd ui
+npm ci
+npm run build
+cd ..
+
+# Start RT
+.venv\Scripts\python -m rt
+```
+
+To use RT only by typing, add `--text-only`. Otherwise, RT downloads about 600 MB of speech models the first time it listens, and keeps them in `%LOCALAPPDATA%\RT\models`.
+
+## Choose an AI
+
+RT needs at least one AI. Open **Settings** and set up any of these. RT tries them in your order and moves on to the next when one fails.
+
+| AI | What you need |
+|---|---|
+| Gemini | A key from [aistudio.google.com](https://aistudio.google.com). Has a free tier |
+| Groq | A key from [console.groq.com](https://console.groq.com). Has a free tier |
+| Grok | A key from [console.x.ai](https://console.x.ai) |
+| Ollama | [Ollama](https://ollama.com) with a model. RT was tried with `ollama pull llama3.2:3b`. Free and private, but slow without a graphics card, and better at commands than at general questions |
+| Claude Code | [Claude Code](https://code.claude.com), installed and signed in by you. Off until you turn it on |
+
+A Groq or Gemini key also makes RT understand speech better. Without one, speech is recognised on your PC. In that case, choose your language in Settings, because RT often confuses the three when it has to guess.
+
+**About Claude Code:** RT starts the program you installed and never sees your login. Anthropic does not let other apps offer Claude login, and its rules do not clearly settle personal use like this. Read [the current terms](https://code.claude.com/docs/en/legal-and-compliance) and decide for yourself. The details are in [decision 002](docs/decisions/002-ai-providers-and-claude.md).
+
+## Talk to it
+
+- Press the microphone button, or **Ctrl + Win + R** in any app, and speak.
+- Or turn on the wake word in Settings, and say "RT, open Chrome". The microphone then stays open, but sound stays on your PC until RT hears its name.
+- "RT" is short, so it sometimes wakes by mistake. You can type a longer wake word in English letters, or record any word in your own voice.
+
+![The voice settings: language, spoken replies and wake words](ui/screenshots/settings-full-2-voice.png)
+
+## Safety
+
+An assistant that controls a PC needs strict limits. The AI can only ask for one of 36 actions, and RT's own code decides what happens:
+
+- **It asks first** before deleting, closing apps, running commands, clicking or typing in other windows, or shutting down. No answer means no.
+- **The question shows the real target.** For a click, that is the window, app, website and button as Windows reports them, and the text beside the button. If any of it changes before you say yes, RT does nothing. Only a clock or the number of unread messages may differ.
+- **It distrusts what it reads.** After RT reads a web page, file or window, it asks before every action that changes something. Only harmless ones, such as volume and arranging windows, never ask.
+- **Deleted files** go to the Recycle Bin, and system folders are off limits.
+- **RT cannot approve its own requests.** It never clicks or types in its own window.
+
+Your requests, and whatever RT reads for them, go to the AI that answers. If it fails, the next one you set up gets them. Spoken replies use Microsoft's online voices. [What leaves the PC](docs/PLAN.md#what-leaves-the-pc) lists everything and how to turn it off.
+
+## For developers
+
+```
+rt/            Python core
+  app.py         decides what happens when
+  safety.py      every action passes through here
+  brain/         talks to the AIs
+  tools/         the actions
+  voice/         wake word, speech to text, spoken replies
+ui/            the window: React, TypeScript and WebGL
+tests/         tests for the core
+docs/          the plan, the decisions, and a log of every change
+```
+
+To understand the code, start with [the plan](docs/PLAN.md), then read [the development log](docs/DEVLOG.md). It lists every step in order: what changed, in which files, why, and what went wrong.
+
+**Run the checks** before you share a change. GitHub runs the same ones.
+
+```powershell
+.venv\Scripts\python -m pip install -e ".[dev]"
+.venv\Scripts\python -m ruff check .
+.venv\Scripts\python -m ruff format --check .
+.venv\Scripts\python -m pytest -q
+
+cd ui
+npx vitest run
+npm run build
+```
+
+**Work on the window without the core:** run `npm run dev` in `ui` and add `?demo` to the address it shows.
+
+**Add an action:** write a function in `rt/tools/` and mark it with its risk.
+
+```python
+@tool(Risk.CHANGES)
+def create_folder(path: PathText) -> str:
+    """Create a new folder, and any missing folders above it."""  # The AI reads this line.
+    ...
+```
+
+Then add it to the table in `tests/test_tools_risk.py`. That test fails until you do, so nobody can add an action without deciding how risky it is.
+
+**Write for learners.** Each file starts with why it exists, and each function says what it does. The checks enforce this for Python.
+
+RT was built with AI coding agents. Their roles are in `.claude/agents/`, and they used the [Ponytail](https://github.com/DietrichGebert/ponytail), [Graphify](https://github.com/Graphify-Labs/graphify) and [Agent Skills](https://github.com/addyosmani/agent-skills) skills. You do not need any of them to use or change RT.
+
+## Licence
+
+RT is free to use, change and share under the [MIT licence](LICENSE).
+
+The parts it builds on keep their own licences. Those shown in the window, such as the Anek fonts, are listed in [ui/public/licences](ui/public/licences). The Python libraries are installed separately, and all of them allow this use. Most have licences like MIT. Two are stricter about changes to their own code: `edge-tts` (LGPL 3.0) and `certifi` (MPL 2.0).

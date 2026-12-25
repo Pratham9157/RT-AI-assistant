@@ -1,0 +1,227 @@
+"""Starts RT. Run it with: python -m rt
+
+What happens here: a local server starts in the background with a new secret, the window opens
+and connects to it, and closing the window shuts everything down, including the microphone.
+"""
+
+import argparse
+import asyncio
+import ctypes
+import secrets
+import socket
+import threading
+from pathlib import Path
+
+import uvicorn
+import webview
+
+# Importing these files is what registers RT's actions, although the names are not used here.
+import rt.tools.files
+import rt.tools.screen
+import rt.tools.system
+import rt.tools.web  # noqa: F401
+from rt.app import App
+from rt.brain.loop import Brain
+from rt.config import Settings, load_settings
+from rt.events import Error, Level, Listen, Message
+from rt.preferences import Preferences
+from rt.server import Hub, create_app
+from rt.shortcut import NAME, Shortcut
+
+UI_FOLDER = Path(__file__).parent.parent / "ui" / "dist"
+START_TIMEOUT = 20.0  # Seconds to wait for the server before giving up.
+LOCK = "Local\\RT voice assistant"  # Windows gives this name to one program at a time.
+
+
+class NoVoice:
+    """Stands in for the voice and microphone when RT runs with --text-only."""
+
+    def __init__(self, app: App) -> None:
+        """Keep the app, to explain why the microphone button does nothing."""
+        self._app = app
+
+    async def say(self, text: str) -> None:
+        """Say nothing. The window already shows the text."""
+
+    def start(self) -> None:
+        """Do nothing, because there is no microphone."""
+
+    def stop(self) -> None:
+        """Do nothing, because nothing is playing or listening."""
+
+    def listen_now(self, language: str | None = None) -> None:
+        """Explain why RT is not listening."""
+        reason = "RT was started without voice. Restart it without --text-only to talk."
+        # Kept in a variable, because asyncio may otherwise drop a task that nobody holds.
+        self._telling = asyncio.create_task(self._app.on_microphone_lost(reason))
+
+
+def make_voice(app: App, hub: Hub, settings: Settings):
+    """Create the real voice and microphone, and connect them to RT."""
+    # Imported here because these libraries are slow to load and --text-only does not need them.
+    from rt.voice.listener import Listener
+    from rt.voice.speaker import Speaker
+
+    loop = asyncio.get_running_loop()
+    announced: set[str] = set()  # Downloads the user already knows about.
+
+    def on_loop(make_coroutine):
+        """Wrap a coroutine function so the sound threads can call it safely."""
+        return lambda *args: asyncio.run_coroutine_threadsafe(make_coroutine(*args), loop)
+
+    async def show_download(model: str, part: float) -> None:
+        """Explain once per file why voice is not ready yet."""
+        if part < 1 and model not in announced:
+            announced.add(model)
+            await hub.emit(Message(role="rt", text=f"Downloading {model} for voice. This happens only once."))
+
+    show_level = on_loop(lambda value: hub.emit(Level(value=value)))
+    speaker = Speaker(show_level)
+    listener = Listener(
+        on_wake=on_loop(app.on_wake),
+        on_text=on_loop(app.on_speech),
+        on_level=show_level,
+        is_speaking=lambda: speaker.speaking,
+        settings=settings,
+        on_error=on_loop(lambda text: hub.emit(Error(text=text))),
+        on_lost=on_loop(app.on_microphone_lost),
+        on_progress=on_loop(show_download),
+    )
+    return speaker, listener
+
+
+class Core:
+    """Runs everything except the window, in its own thread. The window needs the main thread."""
+
+    def __init__(self, text_only: bool) -> None:
+        """Choose a free port and a new secret."""
+        self._text_only = text_only
+        self._token = secrets.token_urlsafe(32)
+        # Port 0 lets Windows choose a free port. 127.0.0.1 is reachable only from this PC.
+        self._socket = socket.create_server(("127.0.0.1", 0))
+        self.window: webview.Window | None = None  # Set by main() once the window exists.
+        self._origin = f"http://127.0.0.1:{self._socket.getsockname()[1]}"
+        self._server: uvicorn.Server | None = None
+        self._started = threading.Event()
+        self._thread = threading.Thread(target=lambda: asyncio.run(self._run()), daemon=True)
+
+    @property
+    def url(self) -> str:
+        """The address for the window. Browsers never send the part after # to any server."""
+        return f"{self._origin}/#token={self._token}"
+
+    def start(self) -> None:
+        """Start, and return once RT is ready."""
+        self._thread.start()
+        if not self._started.wait(START_TIMEOUT):
+            raise RuntimeError("RT could not start. The messages above say why.")
+
+    def stop(self) -> None:
+        """Shut down, and wait for the microphone to be released."""
+        if self._server:
+            self._server.should_exit = True
+        self._thread.join(timeout=10)
+
+    # ---------- What the app needs from Windows ----------
+
+    def show_window(self) -> None:
+        """Bring the window in front of the others."""
+        if self.window:
+            rt.tools.system.show_rt()
+
+    def is_locked(self) -> bool:
+        """Say whether the lock screen is showing."""
+        return rt.tools.system.is_locked()
+
+    def cancel_power(self) -> None:
+        """Cancel a shutdown, restart or sleep that is counting down, if there is one."""
+        rt.tools.system.cancel_power()
+
+    # ---------- Running ----------
+
+    def _make_shortcut(self, hub: Hub, preferences: Preferences) -> Shortcut:
+        """Connect the keyboard shortcut to the same code as the microphone button."""
+        loop = asyncio.get_running_loop()
+
+        def pressed() -> None:
+            """Show the window, because the user must always see when RT is listening."""
+            self.show_window()
+            asyncio.run_coroutine_threadsafe(preferences.on_message(Listen(type="listen")), loop)
+
+        def taken() -> None:
+            """Say why the keys do nothing."""
+            text = f"Another program already uses {NAME}, so that shortcut does not work for RT."
+            asyncio.run_coroutine_threadsafe(hub.emit(Error(text=text)), loop)
+
+        return Shortcut(pressed, taken)
+
+    async def _run(self) -> None:
+        """Build RT from its parts and serve the window until told to stop."""
+        settings = load_settings()
+        hub = Hub()
+        app = App(hub, settings, self)
+        brain = Brain(app.gate, app.emit, settings)
+        if self._text_only:
+            speaker = listener = NoVoice(app)
+        else:
+            speaker, listener = make_voice(app, hub, settings)
+        app.connect(brain, speaker, listener)
+        preferences = Preferences(hub, settings, app, brain.ready, voice=not self._text_only)
+
+        web = create_app(hub, preferences.on_message, self._token, {self._origin}, UI_FOLDER)
+        # The access log is off because it adds noise and nobody reads it.
+        self._server = uvicorn.Server(uvicorn.Config(web, log_level="warning", access_log=False))
+        serving = asyncio.create_task(self._server.serve(sockets=[self._socket]))
+        shortcut = None if self._text_only else self._make_shortcut(hub, preferences)
+        try:
+            # The port is already open, so a window that connects early simply waits its turn.
+            app.start()
+            preferences.start()
+            if shortcut:
+                shortcut.start()
+            warming = asyncio.create_task(brain.warm_up())
+            self._started.set()
+            await serving
+            warming.cancel()
+        finally:
+            if shortcut:
+                shortcut.stop()
+            await preferences.close()
+
+
+def is_first() -> bool:
+    """Say whether no other RT is running. Two could read, and press, each other's buttons."""
+    windows = ctypes.WinDLL("kernel32", use_last_error=True)
+    # Windows keeps this name reserved until RT ends, even if RT crashes.
+    taken = windows.CreateMutexW(None, False, LOCK)
+    # 183 means that the name is already taken. RT gets nothing at all if the first one runs as
+    # administrator.
+    return bool(taken) and ctypes.get_last_error() != 183
+
+
+def main() -> None:
+    """Read the options, start RT, and show the window until the user closes it."""
+    options = argparse.ArgumentParser(prog="rt", description="RT, a voice and text assistant for Windows")
+    options.add_argument("--text-only", action="store_true", help="start without the microphone and voice")
+    chosen = options.parse_args()
+    if not (UI_FOLDER / "index.html").is_file():
+        raise SystemExit(
+            "The window is not built yet. Run: npm install && npm run build   (in the ui folder)"
+        )
+
+    if not is_first():
+        raise SystemExit("RT is already running. Look for its window in the taskbar.")
+
+    core = Core(chosen.text_only)
+    core.start()
+    try:
+        core.window = webview.create_window(
+            "RT", core.url, width=1280, height=800, min_size=(320, 320), background_color="#070d24"
+        )
+        webview.start()  # Returns when the window is closed.
+    finally:
+        core.stop()
+
+
+if __name__ == "__main__":
+    main()

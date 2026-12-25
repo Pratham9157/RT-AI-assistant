@@ -1,0 +1,235 @@
+# RT: project plan
+
+RT is a voice and text assistant that controls a Windows PC. It understands and
+speaks Hindi, Gujarati and English. This file says what we are building, how the
+parts fit together, and in what order they get built.
+
+Related files: [DEVLOG.md](DEVLOG.md) is the dated history of every change, and
+[decisions/](decisions/) records why each major choice was made.
+
+## 1. What "done" means for version 1
+
+| # | A user can... | Checked by |
+|---|---|---|
+| 1 | Type or say a command in Hindi, Gujarati or English and get a reply in the same language | Same command set run in all three languages |
+| 2 | Hear the reply spoken aloud and interrupt it | Manual test |
+| 3 | Wake RT by voice or keyboard shortcut, and record their own wake words in Settings | Wake test on recorded clips |
+| 4 | Control apps, windows, volume, brightness, media and power | Tool tests plus manual test |
+| 5 | Find, open, create, move, rename and organise files | Tests in a temporary folder |
+| 6 | Search the web, open sites, play YouTube, and ask about a page | Tests against a local test page |
+| 7 | Have RT look at the screen and click or type in any app | Manual test in Notepad and Settings |
+| 8 | Be asked before anything risky happens, every time | Safety tests; no tool can skip the gate |
+| 9 | Keep working when one AI provider fails | Test that forces each provider to fail |
+
+Not in version 1: macOS and Linux, phone app, smart-home devices, sending
+messages without the user watching, and long-term memory. They go on the roadmap.
+
+## 2. How it fits together
+
+```
+ microphone -> wake word -> speech to text -+
+                                            v
+ typed text ------------------------> agent loop <----> AI brain (swappable)
+                                            |
+                                            v
+                                      SAFETY GATE --- asks the user if risky
+                                            |
+                                            v
+                              tools: system, files, web, screen
+                                            |
+                                            v
+                          reply -> text to speech -> speakers
+                                            |
+                                            v
+                             live events -> RT window (React)
+```
+
+One Python process owns the microphone, speakers, AI calls and PC control. The
+window only displays events and sends input, so RT still works while hidden.
+
+### Technology
+
+| Part | Choice | Reason |
+|---|---|---|
+| Core | Python 3.11+ with FastAPI | Best library support for Windows control and speech. All libraries checked for 3.11 and 3.13 |
+| Window | React, TypeScript, Vite, Tailwind, Motion, shown with pywebview | Uses the WebView2 engine in Windows, so no Electron or Rust |
+| Brain | One adapter for OpenAI-style APIs, one for Claude Code | Gemini, Groq, Grok and Ollama share an API style, so four providers need one adapter |
+| Voice out | Microsoft neural voices through `edge-tts` | Tested here: male and female voices in all three languages |
+| Voice in | Groq Whisper or Gemini with a free key, small Vosk models as offline backup | Online services should be more accurate (not measured yet). Vosk scored 0.92 for Hindi and 0.84 for Gujarati, see section 5 |
+| Wake word | Vosk listens all the time, Whisper confirms | See section 5 |
+| PC control | Windows UI Automation first, screenshots second | Reading real buttons is more reliable than guessing pixels |
+
+### Folders
+
+```
+rt/            Python core
+  brain/       agent loop, prompts, AI providers
+  voice/       microphone, wake word, speech to text, text to speech
+  tools/       system, windows, files, web, screen
+  safety.py    the gate every action passes through
+  server.py    local server between the core and the window
+ui/            React window
+tests/         automated tests
+docs/          plan, dev log, decisions
+.claude/agents the development council
+```
+
+## 3. AI brain and fallback order
+
+Claude Code -> Gemini -> Groq -> Grok (xAI) -> Ollama. RT skips providers that are
+not set up. If one fails or hits its limit, the next continues the same task, and
+actions that already ran are not repeated.
+
+**Claude subscriptions.** Anthropic does not let apps offer "log in with Claude" or
+route users' requests through their subscriptions, and tells developers building
+products to use API keys. RT therefore only starts a Claude Code program the user
+installed and signed in to. It never reads, stores or asks for Claude credentials.
+This provider is off by default in the public version. Anthropic's pages do not
+explicitly settle personal use of this kind, so check the current terms at
+<https://code.claude.com/docs/en/legal-and-compliance> before each release.
+
+## 4. Safety rules
+
+1. **Every action goes through `safety.py`.** Tools cannot be called any other way.
+2. **Risky actions always ask**: deleting, overwriting, sending, running commands,
+   installing, closing unsaved work, shutting down. No answer in 60 seconds means no.
+3. **Yes and no are matched against a fixed word list** in three languages. The AI
+   never decides whether the user agreed. A spoken yes must be a full phrase, such as
+   "yes, do it" or "હા, કરી દો". A single "yes" or "okay" is not enough, but any "no" is.
+   - A yes by voice counts only if the request was also spoken, RT has asked the question
+     aloud, and one short sentence describes the action fully: deleting a file, organising
+     a folder, closing an app, or shutting down. Everything else needs a click.
+   - Typed text never answers a question, and RT ignores voices while the PC is locked.
+4. **Outside text is not trusted.** After RT reads a web page, file or screen, actions
+   that change something or use the internet ask first, for the rest of that request and
+   the next two. RT then forgets that text. This stops a web page from giving RT orders.
+   Harmless, reversible actions such as volume never ask.
+5. **Deleted files go to the Recycle Bin.** System folders are blocked.
+6. **The local server is locked.** It listens only on this PC and needs a secret made
+   at each start, so a website open in a browser cannot control the PC through RT.
+7. **API keys live in Windows Credential Manager**, never in the project folder.
+   They can be saved from the window but are never sent back to it.
+8. **The microphone stays local until RT wakes.** Only speech after waking may go to
+   an online service. While RT listens, the window comes forward and says so, whatever
+   else RT is doing. RT cannot be told to hide its own window.
+9. **The AI cannot change RT itself.** It has no action for settings, keys or wake words,
+   and it can never read, click or type in RT's own window. Otherwise it could press
+   "yes" on its own questions.
+10. **Using the screen is exact.** Clicking and typing always ask.
+    - RT finds the button or text box *before* asking. The question shows what Windows says:
+      the window, app, website and name, the text beside it, and whether a switch is on.
+    - The website is the address of the page that holds the button. If that page is part of
+      another one, such as an advert, both are shown.
+    - After the yes, RT uses that same thing, which it knows by its number in Windows. If
+      anything in the question has changed, RT does nothing. Only a clock beside the button
+      and the number of unread messages in the title may differ.
+    - If several windows match, RT refuses instead of choosing one.
+    - RT presses Enter only if the box then holds exactly the approved text.
+    - Passwords are never read or typed.
+11. **Only one RT can run.** Two copies could press each other's buttons.
+12. **Closing is exact too.** The question shows the real app, and the real title if RT found
+    the window by its title. RT closes only those windows.
+
+### What leaves the PC
+
+| What | Where to | How to prevent it |
+|---|---|---|
+| Requests, results, and pages, files and windows RT read | The AI in use. If it fails, the next one with a key | Save no keys, and use only Ollama |
+| Speech after waking | Groq or Gemini, if a key is saved | Save no key. RT then recognises speech on this PC |
+| The text of spoken replies | Microsoft's online voices | Turn off spoken replies |
+
+Google may use what is sent on Gemini's free tier to improve its products. A key saved only
+for speech also makes that AI available for answers. Ollama can offer models that run on its
+own servers, and RT skips those.
+
+### Accepted limits
+
+- Another person in the room can answer a question that RT asked aloud. RT does not
+  recognise voices.
+- `open_website` may open addresses in the home network, such as a router's page. RT only
+  shows the page and does not type into it.
+- When an app is not found, RT gives the AI the names of similar installed apps. A program
+  with a misleading name could try to influence the AI, but it is already on the PC.
+- A command the user approves can do anything the user can, such as reading saved keys. That is
+  why the question shows the complete command.
+- RT recognises a password that was made visible only by the name of its box. If the box has
+  another name, such as "Code", the AI can read it.
+- Some boxes react to single letters, for example a yes-or-no question in a terminal. There,
+  typing without Enter can already do something.
+- A website decides what its own buttons do. RT shows which website it is, not what will happen.
+- The question shows and checks about 80 letters on each side of a button. If something
+  important is further away, such as the name at the top of a long chat, RT does not notice
+  that it changed.
+
+## 5. Known risks, with test results
+
+All audio tests so far used computer-generated voices. Real voices, microphones and
+rooms still need testing.
+
+| Risk | What we found | What we do |
+|---|---|---|
+| "RT" is a very short wake word | Vosk alone heard 7 of 9 new calls but woke wrongly on 7 of 10 hard near-misses, such as "Article" and "આરતી" | Vosk triggers, then Whisper checks. Whisper "base" alone gave 1 wrong wake in 22, and heard 11 of 19 real calls before sound-alike spellings such as "Artie" are accepted. Recorded wake words and a shortcut are also offered |
+| The free voice service refuses bursts | 22 requests at once failed; 3 at a time worked | Limit, retry, then use an offline Windows voice |
+| Offline backup voices | Only English is installed on the test PC | Show the reply as text when no matching voice exists |
+| Offline, the language is a guess | With automatic language, 60 of 72 Hindi and Gujarati recordings got the right one, and 12 of 16 English ones | Choose one language in Settings, or save a free Groq or Gemini key |
+| Offline speech to text is weaker | Average similarity to the spoken sentence, over 8 clips each: Hindi 0.92 at 0.6 s per clip, Gujarati 0.84 at 1.9 s. "ક્રોમ" (Chrome) was heard as "ગ્રુપ" (group) | Use it as a backup, show what was heard, and keep asking before risky actions |
+| Free AI limits change often | Published Gemini limits disagree widely | Fallback order, and a clear message in the window |
+| Clicking on screen can go wrong | On test windows, all clicks reached the right button, by name and without moving the mouse. Some apps, such as games, do not tell Windows what they show | Use exact names, show the target, and say so when a window cannot be read. Pictures for such apps come later |
+
+## 6. Window design
+
+- **The orb is RT.** It is built from drifting letters in all three scripts (अ, અ, A)
+  that gather into the words being heard. It has a distinct look for idle, listening,
+  thinking, acting, asking and speaking.
+- **Actions are visible.** Each step appears as a card that runs, then succeeds or
+  fails. The magic comes from seeing real work happen.
+- **Two sizes.** A full window, and a small always-on-top orb.
+- **Readable first.** Keyboard control, reduced-motion support, strong contrast, and
+  fonts made for Devanagari and Gujarati.
+- Watermelon UI, Motion Primitives, Manus and Haikei are references. The licence of
+  any copied component is checked and recorded before use.
+
+## 7. The development council
+
+Each agent owns its own folders, so two agents never edit the same file at once.
+Definitions are in `.claude/agents/`.
+
+| Agent | Owns | Main skills |
+|---|---|---|
+| Lead (main session) | Plan, shared contracts, merging | planning-and-task-breakdown, api-and-interface-design |
+| brain-engineer | `rt/brain/` | source-driven-development, test-driven-development |
+| voice-engineer | `rt/voice/` | performance-optimization, test-driven-development |
+| system-engineer | `rt/tools/` | test-driven-development, security-and-hardening |
+| ui-engineer | `ui/` | frontend-ui-engineering, accessibility-engineering |
+| security-reviewer | Reviews all, edits nothing | security-and-hardening, doubt-driven-development |
+| quality-keeper | `tests/`, `docs/` | code-review-and-quality, documentation-and-adrs |
+
+`ponytail` applies to everyone, with one exception: this project wants code explained
+in detail, which overrides its "comment only the why" rule. `graphify` maps the code
+once there is code to map.
+
+## 8. Build order
+
+Each milestone ends with something that runs, passing tests and a dev log entry.
+
+| Milestone | Result | Depends on |
+|---|---|---|
+| **M0 Foundation** | Settings, locked local server, shared contracts, safety gate, tests | - |
+| **M1 First magic** | Type "ક્રોમ ખોલો": RT plans, acts, shows the steps and speaks | M0 |
+| **M2 Voice** | Shortcut, speech to text, wake word, interrupting | M1 |
+| **M3 Powers** | Full system, files and web tools | M1 |
+| **M4 Screen** | Reads the screen, clicks and types | M3 |
+| **M5 Settings** | Wake word recording, keys, voices, first-run setup | M2 |
+| **M6 Release** | Security and quality audits, README, licence, automated checks, installer | All |
+
+M2 and M3 can be built at the same time because they touch different folders.
+
+## 9. How the code is documented
+
+- **Every file** starts with what it is for and why it exists.
+- **Every function and block** has a comment saying what it does and why.
+- **[DEVLOG.md](DEVLOG.md)** lists each change in order: when, which files, what, why,
+  and how it was checked.
+- **[decisions/](decisions/)** holds one short record per major choice, with the options
+  that were rejected.
+- An automated check fails if a Python function has no description.

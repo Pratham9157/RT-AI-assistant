@@ -1,0 +1,223 @@
+/*
+ * The look of RT's window: fonts, colours, and the few styles that Tailwind classes cannot express.
+ *
+ * The idea: three scripts, three inks, on cloth dyed deep blue. Saffron is Hindi, mint is Gujarati
+ * and ivory is English. These colours name a language. They never carry a status by themselves.
+ */
+@import 'tailwindcss';
+
+/* ---------- Fonts ----------
+   Anek (by Ek Type) was drawn as one family across Indian scripts, so mixed sentences look even.
+   Each file is only used for the characters in its range. The invisible joiners U+200C and U+200D
+   belong to the Indian files, because they change how those letters join. */
+@font-face {
+  font-family: 'Anek Latin';
+  src: url('./fonts/anek-latin.woff2') format('woff2');
+  font-weight: 100 800;
+  font-stretch: 75% 125%;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2010-2027,
+    U+2030-205E, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FFFD;
+}
+@font-face {
+  font-family: 'Anek Gujarati';
+  src: url('./fonts/anek-gujarati.woff2') format('woff2');
+  font-weight: 100 800;
+  unicode-range: U+0A80-0AFF, U+200C-200D, U+20B9, U+25CC, U+A830-A839;
+}
+@font-face {
+  font-family: 'Anek Devanagari';
+  src: url('./fonts/anek-devanagari.woff2') format('woff2');
+  font-weight: 100 800;
+  unicode-range: U+0900-097F, U+200C-200D, U+20B9, U+25CC, U+A8FB;
+}
+
+@theme {
+  --font-sans: 'Anek Latin', 'Anek Gujarati', 'Anek Devanagari', 'Nirmala UI', sans-serif;
+  /* For exact values in approvals. These fonts come with Windows and tell 0 from O and 1 from l. */
+  --font-exact: 'Cascadia Mono', Consolas, 'Anek Gujarati', 'Anek Devanagari', 'Nirmala UI', monospace;
+
+  --color-dye: #0a1533; /* The page. */
+  --color-deep: #060d22; /* Wells: the text box and exact values. */
+  --color-raised: #14224a; /* The approval panel and hovered buttons. */
+  --color-thread: #7f8db8; /* Borders of controls. 3:1 or more on the page. */
+  --color-seam: #2a3a68; /* Lines that only decorate. */
+  --color-ivory: #f3efe2; /* Main text, and English. */
+  --color-mist: #aeb9d6; /* Quieter text. */
+  --color-saffron: #ffb25b; /* Hindi. */
+  --color-mint: #6fe3b4; /* Gujarati. */
+  --color-madder: #ff9a86; /* Problems. Always with an icon and words. */
+}
+
+/* The small always-on-top layout, chosen by the window's size alone. App.tsx uses the same rule. */
+@custom-variant compact {
+  @media (max-width: 559px), (max-height: 479px) {
+    @slot;
+  }
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    /* A pool of lighter dye behind the orb. */
+    background: radial-gradient(ellipse 60% 70% at 50% 42%, #14275a 0%, var(--color-dye) 62%, #081029 100%) fixed;
+    color: var(--color-ivory);
+    font-family: var(--font-sans);
+    /* Hindi and Gujarati signs sit above and below the line, so they need extra room. */
+    line-height: 1.5;
+    overflow: hidden;
+  }
+  /* One clear focus ring for everything, visible on every background used here. */
+  :focus-visible {
+    outline: 2px solid var(--color-saffron);
+    outline-offset: 3px;
+  }
+  button {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-thread) transparent;
+  }
+}
+
+/* The wide cut of the Latin font, used only for the name and the state label. */
+@utility wide {
+  font-stretch: 125%;
+}
+
+/* Once a column is scrolled, its lines fade towards the top, which shows that there is more above.
+   The scroll position itself drives this, so a short list that does not scroll is never faded. */
+@property --fade {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@utility fade-top {
+  mask-image: linear-gradient(to bottom, transparent, black var(--fade));
+  animation: fade-top linear both;
+  animation-timeline: scroll(self);
+  animation-range: 0 5rem;
+}
+@keyframes fade-top {
+  to {
+    --fade: 5rem;
+  }
+}
+
+/* A running card's line: letters keep arriving from the orb, so light keeps moving along it. Only a
+   small strip moves. Animating the line's own background would redraw it every frame, which caused
+   a visible stutter when the first card appeared. */
+@utility flowing {
+  overflow: hidden;
+  background: var(--color-seam);
+  &::after {
+    content: '';
+    display: block;
+    width: 40%;
+    height: 100%;
+    background: linear-gradient(90deg, transparent, var(--color-ivory), transparent);
+    animation: flow 1.6s linear infinite;
+  }
+}
+@keyframes flow {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+
+/* The approval's answers fade in for exactly as long as clicks are ignored (see Approval.tsx). */
+@utility arming {
+  animation: arm 500ms ease-in both;
+}
+@keyframes arm {
+  from {
+    opacity: 0.25;
+  }
+}
+
+/* Reduced motion: nothing moves or flows. The orb stops by itself, see orb/engine.ts. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Keeps right-to-left characters inside a value from reordering the text around it. */
+@utility isolate-text {
+  unicode-bidi: isolate;
+}
+
+/* The approval's time bar. <progress> is used because its size needs no inline styles. */
+.time-bar {
+  appearance: none;
+  border: 0;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--color-seam);
+}
+.time-bar::-webkit-progress-bar {
+  background: var(--color-seam);
+}
+.time-bar::-webkit-progress-value {
+  background: var(--color-saffron);
+  transition: inline-size 300ms linear;
+}
+
+/* The loudness meter while a wake word is recorded. It must follow the voice, so it moves faster. */
+.level-bar::-webkit-progress-value {
+  transition-duration: 80ms;
+}
+
+/* An on/off switch, drawn on a real checkbox so that the keyboard and screen readers just work. */
+.switch {
+  appearance: none;
+  flex-shrink: 0;
+  width: 2.75rem;
+  height: 1.5rem;
+  padding: 2px;
+  border: 1px solid var(--color-thread);
+  border-radius: 9999px;
+  background: var(--color-deep);
+  cursor: pointer;
+  &::before {
+    content: '';
+    display: block;
+    height: 100%;
+    aspect-ratio: 1;
+    border-radius: 9999px;
+    background: var(--color-thread);
+    transition: transform 150ms;
+  }
+  &:checked {
+    border-color: var(--color-ivory);
+    background: var(--color-ivory);
+  }
+  &:checked::before {
+    background: var(--color-dye);
+    transform: translateX(1.25rem);
+  }
+  &:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+  /* Windows' high contrast mode removes background colours, so the knob needs a border there. */
+  @media (forced-colors: active) {
+    &::before {
+      border: 0.6rem solid ButtonText;
+    }
+  }
+}

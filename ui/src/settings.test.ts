@@ -1,0 +1,29 @@
+/** Tests for the rules behind the Settings screen. */
+import { expect, test } from 'vitest'
+import type { ProviderName } from './events'
+import { MOST_WORDS, moved, wordProblem } from './settings'
+
+test('moving an AI swaps it with its neighbour, and nothing falls off either end', () => {
+  const order: ProviderName[] = ['claude_code', 'gemini', 'groq']
+  expect(moved(order, 'groq', -1)).toEqual(['claude_code', 'groq', 'gemini'])
+  expect(moved(order, 'claude_code', 1)).toEqual(['gemini', 'claude_code', 'groq'])
+  expect(moved(order, 'claude_code', -1)).toBe(order)
+  expect(moved(order, 'groq', 1)).toBe(order)
+})
+
+test('a wake word has 1 to 40 characters, counted the way the core counts them', () => {
+  expect(wordProblem('', [])).toContain('Type a word')
+  expect(wordProblem('x'.repeat(40), [])).toBe('')
+  expect(wordProblem('😀'.repeat(40), [])).toBe('') // Each of these is two units in JavaScript.
+  expect(wordProblem('x'.repeat(41), [])).toContain('41 of 40')
+})
+
+test('a wake word cannot be added twice or to a full list', () => {
+  expect(wordProblem('rt', ['RT'])).toContain('already')
+  // The same letter "é", written once as one character and once as two.
+  expect(wordProblem('cafe\u0301', ['caf\u00e9'])).toContain('already')
+  expect(wordProblem('દોસ્ત', ['RT'])).toBe('')
+  const full = Array.from({ length: MOST_WORDS }, (_, i) => `word ${i}`)
+  expect(wordProblem('one more', full, MOST_WORDS)).toContain('full')
+  expect(wordProblem('one more', full.slice(1), MOST_WORDS)).toBe('')
+})

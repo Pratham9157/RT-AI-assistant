@@ -1,0 +1,19 @@
+# Secrets and personal data: never publish
+.env
+*.key
+/data/
+
+# Third-party skills and local tool settings: installed separately, see README
+.claude/*
+!.claude/agents/
+
+# Built or downloaded files
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+node_modules/
+dist/
+/models/
+/graphify-out/

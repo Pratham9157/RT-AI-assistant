@@ -1,0 +1,49 @@
+# Describes the RT Python project: its name, the libraries it needs, and the checks it must pass.
+[project]
+name = "rt-assistant"
+version = "0.1.0"
+description = "RT: a voice and text assistant that controls Windows in Hindi, Gujarati and English"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = [
+    "fastapi",            # local server between the Python core and the window
+    "uvicorn[standard]",  # runs that server, including live WebSocket messages
+    "pydantic>=2",        # checks every message, setting and action argument
+    "httpx",              # calls online AI services
+    "keyring",            # keeps API keys in Windows Credential Manager
+    "pywebview",          # shows the window using the WebView2 engine already in Windows
+    "psutil",             # battery, processor and memory status, and running programs
+    "pycaw",              # Windows volume control
+    "comtypes",           # reads and clicks what is in other windows, and lists installed apps
+    "send2trash",         # deletes to the Recycle Bin instead of permanently
+    "trafilatura",        # pulls the readable text out of a web page
+    "numpy",              # sound is handled as arrays of numbers
+    "sounddevice",        # microphone and speakers
+    "soundfile",          # decodes the voice service's MP3 audio
+    "edge-tts",           # natural Hindi, Gujarati and English voices
+    "aiohttp",            # used by edge-tts, and needed to recognise its connection errors
+    "vosk",               # light offline speech recognition
+    "faster-whisper",     # offline second check of the wake word
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "ruff"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["rt"]
+
+[tool.ruff]
+line-length = 110
+extend-exclude = [".claude"]  # Installed skills belong to other projects, so leave them alone.
+
+[tool.ruff.lint]
+# D1 makes the build fail if any file, class or function has no description (PLAN.md, section 9).
+select = ["E", "F", "I", "B", "UP", "ASYNC", "D1"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

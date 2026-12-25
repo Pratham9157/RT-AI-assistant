@@ -1,0 +1,241 @@
+"""The agent loop: turns one user request into actions and a reply.
+
+How it works: ask an AI, run the actions it requests through the safety gate, show it the
+results, and repeat until it answers in words. If an AI fails, the next one gets the same
+conversation, including every finished action, so nothing is done twice.
+"""
+
+import asyncio
+import contextlib
+import json
+import uuid
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+import httpx
+
+from rt.brain.chat_api import SERVICES, ChatAPI
+from rt.brain.claude_code import ClaudeCode
+from rt.brain.ollama import Ollama
+from rt.brain.prompt import SYSTEM_PROMPT
+from rt.brain.provider import AI, LABELS, ProviderFailed, Reply
+from rt.config import ProviderName, Settings
+from rt.events import Error, Event, Message, Provider, StateChanged
+from rt.safety import SafetyGate, ToolResult, Turn
+from rt.tools.registry import TOOLS, Tool
+
+MAX_ACTIONS = 15  # Per request, so a confused AI cannot go on forever.
+MAX_RESULT_CHARS = 8_000  # Per action. A long web page would use up free AI limits.
+MAX_PAST_REQUESTS = 10  # How many earlier requests RT remembers.
+MAX_PAST_CHARS = 40_000  # The size limit for all of those together.
+# A request that read outside text is remembered only this long, because RT stays cautious meanwhile.
+MAX_PAST_OUTSIDE = 2
+
+NOTHING_SET_UP = "No AI is set up yet. Add a free Gemini or Groq key in Settings, or start Ollama on this PC."
+TOO_MANY_STEPS = "I stopped because this needed too many steps. Please ask for a smaller part of it."
+REMOVED = "(Text from a web page, file or screen was read here. It has been removed.)"
+STOPPED = "(Stopped before finishing.)"
+
+
+@dataclass
+class _Request:
+    """Everything that belongs to the one request being worked on."""
+
+    messages: list[dict[str, Any]]
+    providers: list[ProviderName]  # Those still worth trying, best first.
+    turn: Turn = field(default_factory=Turn)
+    current: ProviderName | None = None  # The AI answering now.
+    failures: list[str] = field(default_factory=list)  # Why earlier ones could not.
+    actions: int = 0  # How many actions were requested so far.
+    worked: bool = False  # Whether any of them did something.
+    outside: list[dict[str, Any]] = field(default_factory=list)  # Messages holding outside text.
+
+
+def _tell(name: str, result: ToolResult) -> str:
+    """Write an action's result for the AI. JSON keeps outside text clearly inside quotes."""
+    text = result.text
+    if len(text) > MAX_RESULT_CHARS:
+        text = text[:MAX_RESULT_CHARS] + " (cut, because it was too long)"
+    answer = {"action": name, "ok": result.ok, "outside_text": result.untrusted, "result": text}
+    return json.dumps(answer, ensure_ascii=False)
+
+
+class Brain:
+    """Answers user requests and remembers the recent conversation."""
+
+    def __init__(
+        self,
+        gate: SafetyGate,
+        emit: Callable[[Event], Awaitable[None]],
+        settings: Settings,
+        ais: dict[ProviderName, AI] | None = None,
+        max_actions: int = MAX_ACTIONS,
+    ) -> None:
+        """Connect to the rest of RT. Tests pass their own fake AIs."""
+        self._gate = gate
+        self._emit = emit
+        self._settings = settings
+        self._max_actions = max_actions
+        if ais is None:
+            # One shared client keeps connections open between steps, which makes answers faster.
+            client = httpx.AsyncClient()
+            online = {name: ChatAPI(name, client) for name in SERVICES}
+            ais = {"claude_code": ClaudeCode(), **online, "ollama": Ollama()}
+        self._ais = ais
+        self._past: list[_Request] = []  # Earlier requests, oldest first.
+
+    async def handle(self, text: str) -> str:
+        """Do what the user asked and return the reply. Safe to cancel at any point."""
+        # RT's own reply about a web page can repeat orders hidden in that page. While such a reply is
+        # still remembered, a new request starts cautious, just as if it had read the page itself.
+        turn = Turn(tainted=any(past.turn.tainted for past in self._past))
+        request = _Request([{"role": "user", "content": text}], list(self._settings.provider_order), turn)
+        try:
+            answer = await self._work(request)
+            event = Message(role="rt", text=answer) if answer else Error(text=self._explain(request))
+            request.messages.append({"role": "assistant", "content": event.text})
+            await self._emit(event)
+            return event.text
+        finally:
+            # Also runs when the user presses Stop, so the conversation always stays usable.
+            self._remember(request)
+
+    async def _work(self, request: _Request) -> str | None:
+        """Switch between asking and acting until there is a final answer. None means no AI worked."""
+        while True:
+            await self._emit(StateChanged(state="thinking"))
+            # At the limit the AI gets no more actions, so all it can do is report back.
+            tools = list(TOOLS.values()) if request.actions < self._max_actions else []
+            reply = await self._ask(request, tools)
+            if reply is None:
+                return None
+            if not reply.calls or not tools:
+                return reply.text or TOO_MANY_STEPS
+            await self._emit(StateChanged(state="acting"))
+            all_done = await self._act(request, reply)
+            # A simple command needs no second question, which halves the waiting time.
+            if reply.complete and reply.text and all_done:
+                return reply.text
+
+    async def _ask(self, request: _Request, tools: list[Tool]) -> Reply | None:
+        """Ask the best AI still available. One that fails is not tried again for this request.
+
+        shortcut: the next request starts from the top again, so an AI that stays broken costs a
+        little time on each request. Skip it for a few minutes if that becomes annoying.
+        """
+        while request.providers:
+            name = request.providers[0]
+            if request.current != name:
+                if not await self._is_set_up(name):
+                    request.providers.pop(0)
+                    continue
+                # Tell the window who is answering, and what went wrong with those before.
+                request.current = name
+                await self._emit(Provider(name=LABELS[name], note=" ".join(request.failures)))
+            earlier = [message for past in self._past for message in past.messages]
+            try:
+                return await self._ais[name].ask(SYSTEM_PROMPT, [*earlier, *request.messages], tools)
+            except ProviderFailed as failure:
+                request.failures.append(f"{LABELS[name]} {failure}.")
+                request.providers.pop(0)
+        return None
+
+    async def ready(self) -> dict[ProviderName, bool]:
+        """Say which AIs have what they need, for the Settings screen."""
+        names = list(self._ais)
+        return dict(zip(names, await asyncio.gather(*(self._ais[n].ready() for n in names)), strict=True))
+
+    async def warm_up(self) -> None:
+        """If Ollama answers first, let it read RT's instructions now and not while the user waits."""
+        for name in self._settings.provider_order:
+            if await self._is_set_up(name):
+                if name == "ollama":
+                    with contextlib.suppress(ProviderFailed):  # The first real request will tell the user.
+                        hello = [{"role": "user", "content": "hi"}]
+                        await self._ais[name].ask(SYSTEM_PROMPT, hello, list(TOOLS.values()))
+                return
+
+    async def _is_set_up(self, name: ProviderName) -> bool:
+        """Check that a provider can be used. Claude Code also needs the user's permission."""
+        if name == "claude_code" and not self._settings.claude_code_enabled:
+            return False
+        return await self._ais[name].ready()
+
+    async def _act(self, request: _Request, reply: Reply) -> bool:
+        """Run the requested actions one at a time, through the safety gate.
+
+        Returns True only if all of them worked and none returned outside text. Anything else must
+        be shown to the AI before RT speaks, so RT never says "done" about something that failed.
+        """
+        # First write down every action with a "not started" result. Each result is replaced as
+        # things happen, so the conversation is complete even if the user presses Stop halfway.
+        calls, results = [], []
+        for call in reply.calls:
+            # Our own ids, because some services repeat theirs or leave them empty.
+            call_id = uuid.uuid4().hex
+            arguments = call.args if isinstance(call.args, dict) else {}
+            function = {"name": call.name, "arguments": json.dumps(arguments, ensure_ascii=False)}
+            entry = {"id": call_id, "type": "function", "function": function}
+            calls.append(entry | ({"extra_content": call.extra} if call.extra else {}))
+            waiting = _tell(call.name, ToolResult(False, "Not started, because RT was stopped first."))
+            results.append({"role": "tool", "tool_call_id": call_id, "content": waiting})
+        request.messages += [
+            {"role": "assistant", "content": reply.text or None, "tool_calls": calls},
+            *results,
+        ]
+
+        all_done = True
+        for call, message in zip(reply.calls, results, strict=True):
+            if request.actions >= self._max_actions:
+                result = ToolResult(False, "Not started, because this request has too many actions.")
+            else:
+                request.actions += 1
+                unknown = ToolResult(False, "RT was stopped during this action. It may have happened.")
+                message["content"] = _tell(call.name, unknown)
+                result = await self._gate.run(call.name, call.args, request.turn)
+            message["content"] = _tell(call.name, result)
+            request.worked = request.worked or result.ok
+            if result.untrusted:
+                request.outside.append(message)
+            all_done = all_done and result.ok and not result.untrusted
+        return all_done
+
+    def _remember(self, request: _Request) -> None:
+        """Clean up a finished or stopped request and add it to the conversation."""
+        # Outside text may hide orders, so later requests must not see it.
+        for message in request.outside:
+            message["content"] = REMOVED
+        # Gemini's signatures are encrypted notes that may be about that text, so they go too.
+        for message in request.messages:
+            for call in message.get("tool_calls", []):
+                call.pop("extra_content", None)
+        # AI services expect every request to end with an answer.
+        if request.messages[-1]["role"] != "assistant":
+            request.messages.append({"role": "assistant", "content": STOPPED})
+
+        # Forget the oldest whole requests first, so no action loses its result.
+        self._past.append(request)
+        while (
+            len(self._past) > MAX_PAST_REQUESTS
+            or sum(len(json.dumps(past.messages, ensure_ascii=False)) for past in self._past) > MAX_PAST_CHARS
+        ):
+            self._past.pop(0)
+
+        # RT can relax once no recent request has read outside text. It then forgets every request
+        # made while it was cautious, because a later reply may have repeated that text too.
+        if not any(past.outside for past in self._past[-MAX_PAST_OUTSIDE:]):
+            self._past = [past for past in self._past if not past.turn.tainted]
+
+    @staticmethod
+    def _explain(request: _Request) -> str:
+        """Tell the user why there is no answer and what to do."""
+        if not request.failures:
+            return NOTHING_SET_UP
+        # A half-finished request must not be repeated blindly, for example one that moved files.
+        warning = " Some steps already ran, so check them first." if request.worked else ""
+        failures = " ".join(request.failures)
+        return (
+            f"No AI could answer. {failures} "
+            f"Check your internet connection and AI settings, then try again.{warning}"
+        )

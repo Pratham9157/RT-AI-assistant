@@ -1,0 +1,218 @@
+/**
+ * Everything the window knows, and how each message from the core changes it.
+ *
+ * It is one pure function, so every rule here can be tested without a browser. Loudness is left
+ * out on purpose: it changes many times a second and goes straight to the orb.
+ */
+import type {
+  Action,
+  Approval,
+  Level,
+  Message,
+  Provider,
+  Recording,
+  RtEvent,
+  RtState,
+  Settings,
+  SettingsShown,
+} from './events'
+import { titleOf } from './describe'
+
+/** `refused` means the core rejected this window's secret, so trying again cannot work. */
+export type Connection = 'connecting' | 'open' | 'lost' | 'refused' | 'demo'
+
+/** `ended` is added by the window: RT stopped before this action reported a result. */
+export type ActionCard = Omit<Action, 'status'> & { status: Action['status'] | 'ended' }
+
+/** An open question. `deadline` is on the performance.now() clock, which cannot jump. */
+export type Question = Approval & { deadline: number }
+
+/** A line of conversation, numbered so React can tell lines apart. */
+export type Line = Message & { key: number }
+/** A problem the user has not closed yet. */
+export type Problem = { key: number; text: string }
+/** Something for the screen reader to say. */
+export type Announcement = { key: number; text: string }
+
+/** Changes the user just made on the Settings screen, before the core has confirmed them. */
+export type Edits = Partial<Settings & Pick<SettingsShown, 'recorded_words'>>
+
+/** The screen on top of the window. `welcome` is Settings with a greeting, for a new user. */
+export type Screen = 'settings' | 'welcome' | null
+
+/** The complete state of the window. */
+export interface WindowState {
+  connection: Connection
+  retryAt: number | null // When the next connection attempt happens.
+  rt: RtState
+  lines: Line[]
+  actions: ActionCard[]
+  questions: Question[]
+  problems: Problem[]
+  provider: Provider | null
+  settings: SettingsShown | null // Exactly what the core sent last.
+  edits: Edits // Shown on top of `settings` for a moment. See settingsNow.
+  recording: Recording | null // The newest news about recording a wake word.
+  screen: Screen
+  announcements: Announcement[]
+  nextKey: number // Gives each line, problem and announcement its own number.
+}
+
+/** Everything that can change the state: the core, the connection, or the user. */
+export type Input =
+  | { kind: 'event'; event: Exclude<RtEvent, Level>; now: number }
+  | { kind: 'connection'; connection: Connection; retryAt: number | null }
+  | { kind: 'answered'; id: string }
+  | { kind: 'dismiss'; key: number }
+  | { kind: 'edited'; edits: Edits }
+  | { kind: 'edits_over' }
+  | { kind: 'screen'; screen: Screen }
+
+/** The state before anything has happened. */
+export const START: WindowState = {
+  connection: 'connecting',
+  retryAt: null,
+  rt: 'idle',
+  lines: [],
+  actions: [],
+  questions: [],
+  problems: [],
+  provider: null,
+  settings: null,
+  edits: {},
+  recording: null,
+  screen: null,
+  announcements: [],
+  nextKey: 1,
+}
+
+// Limits, so a window left open for days does not slow down.
+const MAX_LINES = 200
+const MAX_ACTIONS = 60
+const MAX_PROBLEMS = 3
+const MAX_ANNOUNCEMENTS = 5
+
+/** Status words shown on cards and read aloud, so status never depends on colour. */
+export const STATUS_WORDS: Record<ActionCard['status'], string> = {
+  running: 'Running',
+  done: 'Done',
+  failed: 'Failed',
+  denied: 'Not allowed',
+  ended: 'No result',
+}
+
+/**
+ * What the Settings screen shows: what the core saved, plus changes that are still on their way.
+ *
+ * Why: a save always carries all settings. If two controls are changed quickly, the second save
+ * must already contain the first change, although the core has not answered yet.
+ */
+export function settingsNow({ settings, edits }: WindowState): SettingsShown | null {
+  if (!settings) return null
+  const { recorded_words = settings.recorded_words, ...changes } = edits
+  return { ...settings, recorded_words, settings: { ...settings.settings, ...changes } }
+}
+
+/** Add something for the screen reader to say. */
+function announce(state: WindowState, text: string): WindowState {
+  return {
+    ...state,
+    announcements: [...state.announcements, { key: state.nextKey, text }].slice(-MAX_ANNOUNCEMENTS),
+    nextKey: state.nextKey + 1,
+  }
+}
+
+/** Mark unfinished actions as ended, because no more news about them will come. */
+function endRunning(actions: ActionCard[]): ActionCard[] {
+  return actions.map((a) => (a.status === 'running' ? { ...a, status: 'ended' } : a))
+}
+
+/** Work out the window's next state from one input. */
+export function reduce(state: WindowState, input: Input): WindowState {
+  switch (input.kind) {
+    case 'connection': {
+      // While retrying, keep saying "lost". Otherwise the notice would blink at every attempt.
+      const retrying = input.connection === 'connecting' && state.connection === 'lost'
+      const connection = retrying ? 'lost' : input.connection
+      const next = { ...state, connection, retryAt: input.retryAt }
+      if (input.connection === 'open' || input.connection === 'demo') return next
+      // Without the core, a question cannot be answered and an action's result cannot arrive.
+      const cut = {
+        ...next,
+        rt: 'idle' as const,
+        questions: [],
+        actions: endRunning(state.actions),
+        edits: {},
+        recording: null,
+      }
+      // Announce the loss once, not on every failed retry.
+      return state.connection === 'open' ? announce(cut, 'Disconnected from RT.') : cut
+    }
+    case 'answered':
+      // Hide the question at once. The action card then shows what the core really did.
+      return { ...state, questions: state.questions.filter((q) => q.id !== input.id) }
+    case 'dismiss':
+      return { ...state, problems: state.problems.filter((p) => p.key !== input.key) }
+    case 'edited':
+      return { ...state, edits: { ...state.edits, ...input.edits } }
+    case 'edits_over':
+      return { ...state, edits: {} }
+    case 'screen':
+      // The result of an older recording is no longer news.
+      return { ...state, screen: input.screen, recording: null }
+    case 'event':
+      return applyEvent(state, input.event, input.now)
+  }
+}
+
+/** Apply one message from the core. */
+function applyEvent(state: WindowState, event: Exclude<RtEvent, Level>, now: number): WindowState {
+  switch (event.type) {
+    case 'state': {
+      const next = { ...state, rt: event.state }
+      // The core sends no final status for an action cut short by Stop. Idle means nothing is
+      // running, so such a card must not keep spinning.
+      if (event.state === 'idle') next.actions = endRunning(state.actions)
+      // Always say when the microphone is on, because that matters for privacy.
+      return event.state === 'listening' && state.rt !== 'listening' ? announce(next, 'Listening') : next
+    }
+    case 'message': {
+      const lines = [...state.lines, { ...event, key: state.nextKey }].slice(-MAX_LINES)
+      const next = { ...state, lines, nextKey: state.nextKey + 1 }
+      return event.role === 'rt' ? announce(next, event.text) : next
+    }
+    case 'action': {
+      const known = state.actions.some((a) => a.id === event.id)
+      const actions = known
+        ? state.actions.map((a) => (a.id === event.id ? event : a))
+        : [...state.actions, event].slice(-MAX_ACTIONS)
+      const next = { ...state, actions }
+      if (event.status === 'running') return next
+      return announce(next, `${titleOf(event.tool, event.args)}: ${STATUS_WORDS[event.status]}`)
+    }
+    case 'approval': {
+      // The same question sent twice must not appear twice.
+      if (state.questions.some((q) => q.id === event.id)) return state
+      const question = { ...event, deadline: now + event.expires_in * 1000 }
+      return { ...state, questions: [...state.questions, question] }
+    }
+    case 'approval_closed':
+      return { ...state, questions: state.questions.filter((q) => q.id !== event.id) }
+    case 'provider':
+      return { ...state, provider: event }
+    case 'settings': {
+      // Greet a new user once. Later messages must not open the screen again after it was closed.
+      const greet = state.settings === null && event.first_run
+      return { ...state, settings: event, screen: greet ? 'welcome' : state.screen }
+    }
+    case 'recording':
+      return { ...state, recording: event }
+    case 'error': {
+      // A repeated problem moves to the end instead of appearing twice. Its new key also makes the
+      // screen reader say it again.
+      const others = state.problems.filter((p) => p.text !== event.text)
+      const problems = [...others, { key: state.nextKey, text: event.text }].slice(-MAX_PROBLEMS)
+      return { ...state, problems, nextKey: state.nextKey + 1 }
+    }
+  }
+}

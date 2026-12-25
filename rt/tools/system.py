@@ -1,0 +1,577 @@
+"""PC actions: apps, windows, sound, brightness, media, screenshots, status, power and commands.
+
+Why this exists: these are the things a person does with the keyboard, mouse and power button.
+Each one calls Windows directly instead of building a command. run_command is the only action
+that takes a command, and the safety gate always asks before it runs.
+"""
+
+import asyncio
+import contextlib
+import ctypes
+import difflib
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+import unicodedata
+from ctypes import wintypes
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Annotated, Any, Literal
+
+import comtypes
+import comtypes.client
+import psutil
+from pycaw.pycaw import AudioUtilities
+from pydantic import Field
+
+from rt.tools.files import safe_path
+from rt.tools.registry import Risk, tool
+
+# Windows' own functions. Tests replace these with fakes, so all calls go through these names.
+_user32 = ctypes.WinDLL("user32", use_last_error=True)
+_dwmapi = ctypes.WinDLL("dwmapi")
+_powrprof = ctypes.WinDLL("powrprof")
+
+# Full paths, so a program with the same name in another folder can never run instead.
+_SYSTEM32 = Path(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
+_SHUTDOWN = str(_SYSTEM32 / "shutdown.exe")
+_POWERSHELL = str(_SYSTEM32 / "WindowsPowerShell" / "v1.0" / "powershell.exe")
+
+POWER_DELAY = 30  # Seconds between approving a shutdown and it happening, so it can be cancelled.
+OUTPUT_LIMIT = 10_000  # Characters of command output given to the AI.
+
+Name = Annotated[str, Field(min_length=1, max_length=100)]
+Percent = Annotated[int, Field(ge=0, le=100)]
+
+
+def _start_com() -> None:
+    """Get this thread ready for COM, the way Windows shares objects such as the volume control.
+
+    Actions run in worker threads and each needs this. It is never undone, because undoing it
+    while Python still holds an object can crash RT. Doing it twice is harmless.
+    """
+    with contextlib.suppress(OSError):  # Raised when the thread is already set up another way.
+        comtypes.CoInitialize()
+
+
+def _plain(text: str) -> str:
+    """Ignore capitals, extra spaces and invisible characters (Edge puts one in its own name)."""
+    text = unicodedata.normalize("NFC", text).casefold()
+    return " ".join("".join(c for c in text if unicodedata.category(c) != "Cf").split())
+
+
+# ---------- Apps ----------
+
+
+def _apps() -> dict[str, str]:
+    """List every app in the Start menu as name -> Windows id."""
+    _start_com()
+    items = comtypes.client.CreateObject("Shell.Application").NameSpace("shell:AppsFolder").Items()
+    # Uninstallers also appear here. Opening one by mistake could remove an app.
+    return {item.Name: item.Path for item in items if "uninstall" not in item.Name.lower()}
+
+
+def _pick_app(wanted: str, names: list[str]) -> str:
+    """Choose the one app the user means. If that is unclear, raise with the options."""
+    wanted = _plain(wanted)
+    plain = {name: _plain(name) for name in names}
+
+    def likeness(name: str) -> float:
+        """Compare with the whole name and each word, so "crome" finds "Google Chrome"."""
+        parts = [plain[name], *plain[name].split()]
+        return max(difflib.SequenceMatcher(None, wanted, part).ratio() for part in parts)
+
+    # Try strict rules first, so "Word" opens Word even though WordPad also contains it.
+    rules = (
+        lambda name: plain[name] == wanted,
+        lambda name: set(wanted.split()) <= set(plain[name].split()),
+        lambda name: wanted.replace(" ", "") in plain[name].replace(" ", ""),
+        lambda name: likeness(name) >= 0.8,
+    )
+    for rule in rules:
+        hits = [name for name in names if rule(name)]
+        if len(hits) == 1:
+            return hits[0]
+        if hits:
+            raise LookupError(f"Several apps match. Ask the user which one: {', '.join(hits[:8])}.")
+    closest = sorted(names, key=likeness, reverse=True)[:5]
+    raise LookupError(f"No installed app has that name. The closest are: {', '.join(closest)}.")
+
+
+@tool(Risk.CHANGES)
+def open_app(name: Name) -> str:
+    """Open an installed app by its English name, such as 'Chrome' or 'Notepad'."""
+    apps = _apps()
+    chosen = _pick_app(name, list(apps))
+    os.startfile("shell:AppsFolder\\" + apps[chosen])  # The id comes from Windows, not from the AI.
+    return f"Opened {chosen}."
+
+
+# ---------- Windows ----------
+
+# Arranging windows, sound, brightness and media are marked SAFE although they change something.
+# They are undone in a moment and cannot lose data, leak anything or run code. Asking about them
+# would only teach people to say yes without reading.
+
+
+@dataclass(frozen=True)
+class Window:
+    """One open window that the user can see or has minimised."""
+
+    handle: int
+    title: str
+    app: str  # The program's file name without ".exe", such as "chrome".
+    minimised: bool
+
+
+def _windows() -> list[Window]:
+    """List the user's open windows, with the most recently used first."""
+    found = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def visit(handle, _):
+        """Keep one window if it is a real app window. Returning True continues the list."""
+        title, kind = ctypes.create_unicode_buffer(300), ctypes.create_unicode_buffer(50)
+        _user32.GetWindowTextW(handle, title, len(title))
+        _user32.GetClassNameW(handle, kind, len(kind))
+        # Windows keeps some app windows invisible in the background and calls them "cloaked" (14).
+        cloaked = ctypes.c_int()
+        _dwmapi.DwmGetWindowAttribute(wintypes.HWND(handle), 14, ctypes.byref(cloaked), 4)
+        # "Progman" is the desktop itself. Asking it to close would open the shut-down window.
+        if title.value and _user32.IsWindowVisible(handle) and not cloaked and kind.value != "Progman":
+            process = wintypes.DWORD()
+            _user32.GetWindowThreadProcessId(handle, ctypes.byref(process))
+            try:
+                app = psutil.Process(process.value).name().removesuffix(".exe")
+            except psutil.Error:
+                app = "unknown"  # It just closed, or it belongs to the system.
+            found.append(Window(handle, title.value, app, bool(_user32.IsIconic(handle))))
+        return True
+
+    _user32.EnumWindows(visit, 0)
+    return found
+
+
+def split_name(name: str) -> tuple[str, str]:
+    """Split "Report - Word [winword]" into title and app. RT lists windows that way, and the AI copies it."""
+    parts = re.fullmatch(r"(\S.*?)\s*\[([^\[\]]+)\]", _plain(name))
+    return (parts[1], parts[2]) if parts else (_plain(name), "")
+
+
+def is_rt(window: Window) -> bool:
+    """Say whether a window belongs to RT itself."""
+    process = wintypes.DWORD()
+    _user32.GetWindowThreadProcessId(window.handle, ctypes.byref(process))
+    return process.value == os.getpid()
+
+
+def _matching_windows(name: str) -> tuple[list[Window], bool]:
+    """Find an app's windows. The second value is True if the app matched, not only a title.
+
+    The order matters: "Notepad" must mean the Notepad app before it means a web page whose
+    title mentions Notepad.
+    """
+    wanted, windows = _plain(name), _windows()
+    if not wanted:
+        raise LookupError("That is not the name of a window.")
+    # Checked first, because a web page can call itself "Report - Word [winword]".
+    title, app = split_name(name)
+    listed = [w for w in windows if app and app == _plain(w.app) and title in _plain(w.title)]
+    if listed:
+        return listed, False
+
+    def app_name(window: Window) -> str:
+        """Get the app's name from a title such as "Report - Word"."""
+        return _plain(re.split(r"\s[-–—|]\s", window.title)[-1])
+
+    same_app = [w for w in windows if wanted.replace(" ", "") == _plain(w.app) or wanted == app_name(w)]
+    if same_app:
+        return same_app, True
+    same_title = [w for w in windows if wanted in _plain(w.title)]
+    if same_title:
+        return same_title, False
+    raise LookupError(f"No open window matches '{name}'. Use list_windows to see what is open.")
+
+
+@tool(Risk.SAFE, untrusted_output=True)
+def list_windows() -> str:
+    """List the open windows, with the most recently used first."""
+    lines = [
+        f"{' '.join(w.title.split())[:120]} [{w.app}]{' (minimised)' if w.minimised else ''}"
+        for w in _windows()
+    ]
+    return "\n".join(lines) or "No windows are open."
+
+
+def bring_to_front(window: Window) -> None:
+    """Put a window in front of the others, or raise an error if Windows does not allow it."""
+    if window.minimised:
+        _user32.ShowWindowAsync(window.handle, 9)  # 9 restores it to its earlier size.
+    # Windows lets only the program that had the latest key press bring a window forward. This key
+    # code belongs to no real key, so pressing it does nothing else.
+    _press(0xE8)
+    _user32.SetForegroundWindow(window.handle)
+    for _ in range(10):
+        if _user32.GetForegroundWindow() == window.handle:
+            return
+        time.sleep(0.05)
+    raise RuntimeError("Windows kept the window in the background. The user can click it in the taskbar.")
+
+
+def show_rt() -> None:
+    """Put RT's own window above all others, so the user sees a question or that RT is listening."""
+    for window in filter(is_rt, _windows()):
+        if window.minimised:
+            _user32.ShowWindowAsync(window.handle, 9)  # 9 restores it to its earlier size.
+        # Always-on-top (-1) for a moment, and then ordinary again (-2). Windows allows this even
+        # when the user is busy in another app, and the cursor stays there. 0x4013 means: keep the
+        # size and place, do not take the cursor, and do not wait.
+        for order in (-1, -2):
+            _user32.SetWindowPos(wintypes.HWND(window.handle), wintypes.HWND(order), 0, 0, 0, 0, 0x4013)
+
+
+@tool(Risk.SAFE)
+def focus_window(name: Name) -> str:
+    """Bring an open window to the front. Give the app's name or part of the window's title."""
+    bring_to_front(_matching_windows(name)[0][0])
+    return "The window is in front."
+
+
+@tool(Risk.SAFE)
+def arrange_window(name: Name, action: Literal["minimise", "maximise", "restore"]) -> str:
+    """Minimise, maximise or restore an open window. Give the app's name or part of its title."""
+    window = _matching_windows(name)[0][0]
+    if action == "minimise" and is_rt(window):
+        # A web page could ask for this, to hide what RT is doing or that it is listening.
+        raise PermissionError("RT does not hide its own window. Only the user can.")
+    # "Async" means RT does not wait, so a frozen app cannot freeze RT too.
+    _user32.ShowWindowAsync(window.handle, {"minimise": 6, "maximise": 3, "restore": 9}[action])
+    return "Done."
+
+
+@dataclass(frozen=True)
+class Closing:
+    """The windows that will be closed. They are found before the user is asked."""
+
+    windows: list[Window]
+    whole_app: bool  # True if the name was that of a program, so all its windows are meant.
+
+    @property
+    def shown(self) -> dict[str, str]:
+        """What the question shows. It must be short, because RT also says it aloud."""
+        apps = ", ".join(dict.fromkeys(window.app for window in self.windows))
+        if self.whole_app:
+            return {"name": apps, "windows": f"{len(self.windows)} window(s)"}
+        # The name matched a title, and a web page can choose any title. So show it with the real app.
+        return {"name": apps, "windows": "; ".join(" ".join(window.title.split()) for window in self.windows)}
+
+
+def _aim_to_close(name: str) -> Closing:
+    """Find the windows to close, before the user is asked."""
+    windows, is_app = _matching_windows(name)
+    if not is_app and len(windows) > 1:
+        raise LookupError(f"{len(windows)} windows match. Use list_windows and give a more exact name.")
+    return Closing(windows, all(_plain(name).replace(" ", "") == _plain(window.app) for window in windows))
+
+
+@tool(Risk.RISKY, aim=_aim_to_close)
+def close_app(name: Name, target: Closing) -> str:
+    """Close all windows of an app, like clicking their X. Apps with unsaved work ask the user first."""
+    # Only what the question showed. Titles of a whole app may have changed, but were not shown.
+    open_now = {(w.handle, w.app, "" if target.whole_app else w.title) for w in _windows()}
+    windows = [
+        w for w in target.windows if (w.handle, w.app, "" if target.whole_app else w.title) in open_now
+    ]
+    if not windows:
+        raise LookupError("That window closed or changed while the user was being asked, so RT did nothing.")
+    # 0x0010 is the normal "please close" message. RT never ends an app by force.
+    refused = [w for w in windows if not _user32.PostMessageW(w.handle, 0x0010, 0, 0)]
+    if refused:
+        raise PermissionError("Windows did not allow it. The app may be running as administrator.")
+
+    # Give the apps up to 3 seconds, then report what really happened.
+    still_open = windows
+    for _ in range(30):
+        still_open = [w for w in still_open if _user32.IsWindowVisible(w.handle)]
+        if not still_open:
+            return f"Closed {len(windows)} window(s)."
+        time.sleep(0.1)
+    return f"{len(still_open)} of {len(windows)} window(s) are still open. They may be asking to save work."
+
+
+# ---------- Sound, brightness and media ----------
+
+
+def _speakers() -> Any:
+    """Return Windows' volume control for the current speakers or headphones."""
+    _start_com()
+    return AudioUtilities.GetSpeakers().EndpointVolume
+
+
+def _apply_volume(speakers: Any, percent: int) -> str:
+    """Set the volume and describe the result."""
+    speakers.SetMasterVolumeLevelScalar(percent / 100, None)
+    return f"The volume is {percent}%.{' The sound is muted.' if speakers.GetMute() else ''}"
+
+
+@tool(Risk.SAFE)
+def set_volume(percent: Percent) -> str:
+    """Set the volume to an exact level."""
+    return _apply_volume(_speakers(), percent)
+
+
+@tool(Risk.SAFE)
+def change_volume(by: Annotated[int, Field(ge=-100, le=100, description="Such as 10 or -10")]) -> str:
+    """Make the sound louder or quieter than it is now. Use 10 if the user gives no amount."""
+    speakers = _speakers()
+    now = round(speakers.GetMasterVolumeLevelScalar() * 100)
+    return _apply_volume(speakers, min(100, max(0, now + by)))
+
+
+@tool(Risk.SAFE)
+def mute(on: Annotated[bool, Field(description="True mutes, False unmutes")]) -> str:
+    """Turn all sound off or back on."""
+    _speakers().SetMute(on, None)
+    return "Muted." if on else "Unmuted."
+
+
+@tool(Risk.SAFE)
+def set_brightness(percent: Percent) -> str:
+    """Set the brightness of the laptop's built-in screen."""
+    _start_com()
+    try:
+        screens = list(
+            comtypes.client.CoGetObject(r"winmgmts:\\.\root\WMI").InstancesOf("WmiMonitorBrightnessMethods")
+        )
+        for screen in screens:
+            values = screen.Methods_["WmiSetBrightness"].InParameters.SpawnInstance_()
+            values.Properties_["Timeout"].Value = 0
+            values.Properties_["Brightness"].Value = percent
+            screen.ExecMethod_("WmiSetBrightness", values)
+    except comtypes.COMError as error:
+        raise RuntimeError("This screen does not let Windows change its brightness.") from error
+    if not screens:
+        raise RuntimeError("This screen does not let Windows change its brightness.")
+    return f"The brightness is {percent}%."
+
+
+def _press(key: int) -> None:
+    """Press and release one key, using its Windows key code."""
+    _user32.keybd_event(key, 0, 0, 0)
+    _user32.keybd_event(key, 0, 2, 0)  # 2 means release.
+
+
+@tool(Risk.SAFE)
+def media_control(action: Literal["play_pause", "next", "previous"]) -> str:
+    """Control the music or video that is playing. play_pause switches between playing and paused."""
+    _press({"play_pause": 0xB3, "next": 0xB0, "previous": 0xB1}[action])
+    return "Pressed the media key."
+
+
+# ---------- Looking at the PC ----------
+
+
+def _save_screen(file: Path) -> None:
+    """Save a picture of all monitors as a PNG file."""
+    # .NET comes with Windows, and pywebview already installs the bridge to it (pythonnet).
+    import clr
+
+    clr.AddReference("System.Drawing")
+    from System.Drawing import Bitmap, Graphics
+    from System.Drawing.Imaging import ImageFormat
+
+    # -4 asks for real pixels. Without it, screens with scaling give a cut-off picture.
+    _user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+    before = _user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
+    try:
+        # 76 to 79 are the left edge, top edge, width and height of all monitors together.
+        left, top, width, height = (_user32.GetSystemMetrics(number) for number in range(76, 80))
+        picture = Bitmap(width, height)
+        try:
+            painter = Graphics.FromImage(picture)
+            painter.CopyFromScreen(left, top, 0, 0, picture.Size)
+            painter.Dispose()
+            picture.Save(str(file), ImageFormat.Png)
+        finally:
+            picture.Dispose()
+    finally:
+        _user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(before))
+
+
+@tool(Risk.CHANGES)
+def take_screenshot() -> str:
+    """Save a picture of the whole screen in the Pictures\\RT folder. RT does not see the picture."""
+    folder = safe_path("Pictures/RT")
+    folder.mkdir(parents=True, exist_ok=True)
+    # %f adds a fraction of a second, so two quick screenshots never get the same name.
+    file = folder / f"Screenshot {datetime.now():%Y-%m-%d %H-%M-%S-%f}.png"
+    _save_screen(file)
+    return f"Saved as 'Pictures/RT/{file.name}'."
+
+
+@tool(Risk.SAFE)
+def system_status() -> str:
+    """Tell the date, time, battery, processor use, memory use and free disk space."""
+    battery = psutil.sensors_battery()  # None on a desktop PC.
+    memory = psutil.virtual_memory()
+    disk = shutil.disk_usage(Path.home())
+    power = (
+        f"{battery.percent:.0f}%, {'charging' if battery.power_plugged else 'on battery'}"
+        if battery
+        else "none"
+    )
+    return "\n".join(
+        [
+            f"Time: {datetime.now():%A %d %B %Y, %H:%M}",
+            f"Battery: {power}",
+            f"Processor: {psutil.cpu_percent(interval=0.3):.0f}% in use",
+            f"Memory: {memory.percent:.0f}% of {memory.total / 1024**3:.0f} GB in use",
+            f"Disk: {disk.free / 1024**3:.0f} GB free of {disk.total / 1024**3:.0f} GB",
+        ]
+    )
+
+
+# ---------- Power ----------
+
+_waiting_power: threading.Timer | None = None  # The shutdown, restart or sleep that is counting down.
+
+
+@tool(Risk.CHANGES)
+def lock_pc() -> str:
+    """Lock the PC, so the password is needed to use it."""
+    if not _user32.LockWorkStation():
+        raise ctypes.WinError(ctypes.get_last_error())
+    return "Locked."
+
+
+def _has_modern_standby() -> bool:
+    """Say whether this PC sleeps by turning the screen off, as many newer laptops do."""
+    abilities = (ctypes.c_ubyte * 76)()  # Windows' SYSTEM_POWER_CAPABILITIES. Byte 20 is "AoAc".
+    return bool(_powrprof.GetPwrCapabilities(abilities) and abilities[20])
+
+
+def _sleep() -> None:
+    """Put the PC to sleep in the way it supports."""
+    if _powrprof.IsPwrSuspendAllowed():
+        _powrprof.SetSuspendState(0, 0, 0)  # The first 0 means sleep, not hibernate.
+    else:
+        # Tells every window (0xFFFF) to turn the screen off, which starts modern standby.
+        _user32.PostMessageW(0xFFFF, 0x0112, 0xF170, 2)
+
+
+def _shut_down(option: str) -> None:
+    """Shut down ("/s") or restart ("/r") now, letting apps stop it to save work.
+
+    RT does its own waiting because "/t 30" would make Windows close apps by force.
+    """
+    subprocess.run([_SHUTDOWN, option, "/t", "0"], check=False, creationflags=subprocess.CREATE_NO_WINDOW)
+
+
+@tool(Risk.RISKY)
+def power(action: Literal["sleep", "restart", "shut_down"]) -> str:
+    """Put the PC to sleep, restart it or shut it down after 30 seconds. cancel_power can stop it."""
+    global _waiting_power
+    if action == "sleep" and not (_powrprof.IsPwrSuspendAllowed() or _has_modern_standby()):
+        raise RuntimeError("This PC does not support sleep.")
+    cancel_power()  # A new choice replaces an earlier one.
+    steps = {"sleep": (_sleep, []), "restart": (_shut_down, ["/r"]), "shut_down": (_shut_down, ["/s"])}
+    _waiting_power = threading.Timer(POWER_DELAY, *steps[action])
+    _waiting_power.daemon = True  # If RT closes during the countdown, nothing happens.
+    _waiting_power.start()
+    return f"This will happen in {POWER_DELAY} seconds. Tell the user they can say cancel."
+
+
+# SAFE, because a shutdown is counting down: asking first could use up the time left to cancel it.
+@tool(Risk.SAFE)
+def cancel_power() -> str:
+    """Cancel a sleep, restart or shutdown that is counting down."""
+    global _waiting_power
+    timer, _waiting_power = _waiting_power, None
+    if timer is None or not timer.is_alive():
+        return "Nothing was counting down."
+    timer.cancel()
+    return "Cancelled."
+
+
+def is_locked() -> bool:
+    """Say whether the lock screen or a Windows permission prompt is showing. Not an action.
+
+    Windows moves both to a separate, protected desktop, which ordinary programs cannot open.
+    """
+    _user32.OpenInputDesktop.restype = wintypes.HANDLE
+    desktop = _user32.OpenInputDesktop(0, False, 1)  # 1 asks only for permission to look.
+    if not desktop:
+        return True
+    _user32.CloseDesktop(wintypes.HANDLE(desktop))
+    return False
+
+
+# ---------- Commands ----------
+
+
+def _end_with_children(pid: int) -> None:
+    """End a command that RT started, together with every program it started."""
+    with contextlib.suppress(psutil.NoSuchProcess):
+        parent = psutil.Process(pid)
+        # PowerShell goes first. Otherwise it could start the next part of the command.
+        # shortcut: misses a program started in this same instant. Use a Windows job object if needed.
+        for process in [parent, *parent.children(recursive=True)]:
+            with contextlib.suppress(psutil.Error):
+                process.kill()
+
+
+@tool(Risk.RISKY, untrusted_output=True)
+async def run_command(
+    command: Annotated[str, Field(min_length=1, max_length=2000, description="Windows PowerShell command")],
+    timeout_seconds: Annotated[int, Field(ge=1, le=120)] = 30,
+) -> str:
+    """Run a PowerShell command and return its output. Use only when no other action can do the job."""
+    # The command travels as data in an environment variable, so it runs exactly as the user saw
+    # it. The fixed text around it makes the output readable in every language, and passes on the
+    # error code of the last program that ran.
+    fixed = (
+        "$ProgressPreference = 'SilentlyContinue'; "
+        "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); "
+        "Invoke-Expression $env:RT_COMMAND; exit $LASTEXITCODE"
+    )
+    process = await asyncio.create_subprocess_exec(
+        _POWERSHELL, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", fixed,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+        cwd=Path.home(),
+        env={**os.environ, "RT_COMMAND": command},
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    )  # fmt: skip
+    output = bytearray()
+
+    async def collect() -> None:
+        """Read everything, so the command never gets stuck, but keep only the first part."""
+        while chunk := await process.stdout.read(65_536):
+            output.extend(chunk[: OUTPUT_LIMIT * 4 - len(output)])  # A letter takes up to 4 bytes.
+
+    try:
+        async with asyncio.timeout(timeout_seconds):
+            await collect()
+            await process.wait()
+        ending = f"Exit code {process.returncode}."
+    except TimeoutError:
+        ending = f"Stopped after {timeout_seconds} seconds."
+    finally:
+        # Also runs when the user presses Stop, so no command is left running.
+        if process.returncode is None:
+            _end_with_children(process.pid)
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(2):
+                    await process.communicate()  # Lets Python close its side of the connection.
+
+    text = output.decode("utf-8", errors="replace").strip()
+    if len(text) > OUTPUT_LIMIT:
+        text = text[:OUTPUT_LIMIT] + "\n[The output is longer. Only the first part is shown.]"
+    if process.returncode != 0:
+        raise RuntimeError(f"{ending}\n{text}")
+    return text or "The command finished without any output."

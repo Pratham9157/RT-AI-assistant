@@ -1,0 +1,130 @@
+/**
+ * Tests for the approval rules: what is shown, and what can and cannot count as a yes.
+ *
+ * jsdom has no modal dialogs or ResizeObserver, so small stand-ins are used here. Focus trapping by
+ * the browser itself therefore needs a check in a real browser.
+ */
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import type { Question } from '../state'
+import { Approval, GUARD } from './Approval'
+
+let root: Root
+const onAnswer = vi.fn()
+const question: Question = {
+  type: 'approval',
+  id: 'q1',
+  tool: 'delete_file',
+  args: { path: 'C:\\a\u202Egnp.exe', html: '<img src=x onerror=alert(1)>', count: 3, none: '' },
+  reason: 'risky',
+  expires_in: 30,
+  deadline: 0,
+}
+
+/** Find a button by its words. */
+const button = (text: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === text)!
+
+/** Click like a user does, at the current fake time. */
+function click(text: string): void {
+  const event = new MouseEvent('click', { bubbles: true })
+  Object.defineProperty(event, 'timeStamp', { value: performance.now() })
+  act(() => void button(text).dispatchEvent(event))
+}
+
+/** Let time pass, including screen updates and timers. */
+const pass = (ms: number) => act(() => void vi.advanceTimersByTime(ms))
+
+/** Show a question that was just asked. */
+function ask(changes: Partial<Question> = {}): void {
+  const asked = { ...question, deadline: performance.now() + 30_000, ...changes }
+  act(() => root.render(<Approval key={asked.id} question={asked} others={0} listening={false} demo={false} onAnswer={onAnswer} />))
+}
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  vi.useFakeTimers()
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true
+  }
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false
+  }
+  const place = document.createElement('div')
+  document.body.replaceChildren(place)
+  root = createRoot(place)
+})
+afterEach(() => {
+  act(() => root.unmount())
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  vi.clearAllMocks()
+})
+
+test('the exact action and arguments are shown as text, with hidden characters marked', () => {
+  ask()
+  const shown = document.querySelector('#ask-exact')!.textContent
+  expect(shown).toContain('delete_file')
+  expect(shown).toContain('C:\\a[U+202E]gnp.exe')
+  expect(shown).toContain('<img src=x onerror=alert(1)>')
+  expect(shown).toContain('count3')
+  expect(shown).toContain('(empty)')
+  expect(document.querySelector('img, a')).toBeNull()
+  expect(document.querySelector('#ask-reason')!.textContent).toContain('RT always asks')
+})
+
+test('"No" has the focus', () => {
+  ask()
+  expect(document.activeElement).toBe(button('No'))
+})
+
+test('clicks in the first half second do nothing, for yes and for no', () => {
+  ask()
+  click('Yes, do it') // Before it was even drawn.
+  pass(GUARD - 50)
+  click('Yes, do it')
+  click('No')
+  expect(onAnswer).not.toHaveBeenCalled()
+  pass(150)
+  click('Yes, do it')
+  expect(onAnswer.mock.calls).toEqual([['q1', true]])
+})
+
+test('a click made early still does not count when the PC handles it late', () => {
+  ask()
+  pass(100)
+  const early = new MouseEvent('click', { bubbles: true })
+  Object.defineProperty(early, 'timeStamp', { value: performance.now() })
+  pass(2000)
+  act(() => void button('Yes, do it').dispatchEvent(early))
+  expect(onAnswer).not.toHaveBeenCalled()
+})
+
+test('the next question starts with its own half second', () => {
+  ask()
+  pass(1000)
+  ask({ id: 'q2' })
+  click('Yes, do it')
+  expect(onAnswer).not.toHaveBeenCalled()
+  expect(document.activeElement).toBe(button('No'))
+})
+
+test('Escape means no, at any time, and only once', () => {
+  ask()
+  const escape = () => new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
+  act(() => void button('No').dispatchEvent(escape()))
+  act(() => void button('No').dispatchEvent(escape()))
+  expect(onAnswer.mock.calls).toEqual([['q1', false]])
+})
+
+test('when time runs out, yes no longer works and the window says so', () => {
+  ask()
+  pass(29_000)
+  expect(document.body.textContent).toContain('1 s left')
+  pass(1500)
+  expect(document.body.textContent).toContain('Time is up, so the answer is no.')
+  expect(button('Yes, do it').disabled).toBe(true)
+  click('Yes, do it')
+  expect(onAnswer).not.toHaveBeenCalled()
+})

@@ -1,0 +1,644 @@
+"""Tests for how RT's parts work together, using simple stand-ins for each part."""
+
+import asyncio
+
+import pytest
+
+from rt.app import ASK, ASK_AGAIN, LOOK_AT_SCREEN, App, describe_aloud
+from rt.config import Settings
+from rt.events import Answer, Approval, Error, Listen, SendText, StateChanged, Stop
+from rt.safety import Turn
+from rt.tools import registry
+from rt.tools.registry import Risk, tool
+
+
+class Parts:
+    """Stand-ins for the brain, voice, microphone and window that record what happened."""
+
+    def __init__(self, reply="done"):
+        """Set the brain's reply, or an exception for it to raise."""
+        self.reply, self.log, self.events = reply, [], []
+        self.asked = asyncio.Event()
+        self.shown = 0  # How often the window was brought forward.
+        self.locked, self.cancelled = False, 0
+
+    async def emit(self, event):
+        """Record an event for the window."""
+        self.events.append(event)
+
+    def show_window(self):
+        """Act as the window coming forward, which happens once per question."""
+        self.shown += 1
+        self.loop.call_soon_threadsafe(self.asked.set)
+
+    def is_locked(self):
+        """Act as Windows saying whether the PC is locked."""
+        return self.locked
+
+    def cancel_power(self):
+        """Act as Windows cancelling a shutdown."""
+        self.cancelled += 1
+
+    async def handle(self, text):
+        """Act as the brain. One chosen request leads to a risky action, and "slow" never finishes."""
+        self.log.append(f"handle {text}")
+        if text == "slow":
+            await asyncio.sleep(60)
+        if text == self.act_on:
+            await self.app.gate.run(*self.action, Turn(tainted=self.tainted))
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        return self.reply
+
+    async def say(self, text):
+        """Act as the voice."""
+        self.log.append(f"say {text}")
+
+    def start(self):
+        """Act as the microphone opening."""
+        self.log.append("mic on")
+
+    def listen_now(self, language=None):
+        """Act as the microphone hearing one request, or an answer in a known language."""
+        self.log.append(f"listen {language}" if language else "listen")
+
+    def stop(self):
+        """Act as the microphone closing. The voice uses a separate stand-in for stop."""
+        self.log.append("mic off")
+
+
+class Voice:
+    """A voice stand-in whose stop is not confused with the microphone's."""
+
+    def __init__(self, parts):
+        """Share the log."""
+        self.say = parts.say
+
+    def stop(self):
+        """Go silent."""
+
+
+DELETE = ("delete_file", {"path": "C:\\Users\\me\\Documents\\notes.txt"})
+
+
+def play(steps, reply="done", act_on="delete", action=DELETE, tainted=False, **settings):
+    """Build RT from stand-ins, run the steps, and return what happened."""
+
+    async def go():
+        """Run inside one event loop."""
+        parts = Parts(reply)
+        parts.act_on, parts.action, parts.tainted = act_on, action, tainted
+        parts.loop = asyncio.get_running_loop()
+        app = parts.app = App(parts, Settings(**settings), parts)
+        app.connect(parts, Voice(parts), parts)
+        app.start()
+        await steps(app, parts)
+        if app._request:
+            await asyncio.wait_for(asyncio.gather(app._request, return_exceptions=True), 2)
+        return parts
+
+    return asyncio.run(go())
+
+
+@pytest.fixture
+def deleted(monkeypatch):
+    """Provide two risky actions, and record whether they ran."""
+    monkeypatch.setattr(registry, "TOOLS", {})
+    monkeypatch.setattr("rt.safety.TOOLS", registry.TOOLS)
+    ran = []
+
+    @tool(Risk.RISKY)
+    def delete_file(path: str):
+        """Delete something."""
+        ran.append(True)
+
+    @tool(Risk.RISKY)
+    def run_command(command: str):
+        """Run a command."""
+        ran.append(command)
+
+    return ran
+
+
+def test_text_is_answered_and_spoken():
+    """The normal path ends with RT idle again."""
+
+    async def steps(app, parts):
+        """Type one request."""
+        await app.on_message(SendText(type="text", text="ક્રોમ ખોલો"))
+
+    parts = play(steps)
+    assert parts.log == ["handle ક્રોમ ખોલો", "say done"]
+    assert parts.events[-1] == StateChanged(state="idle")
+
+
+def test_typing_never_answers_a_question(deleted):
+    """Typed words were sent before the question appeared, so they cannot approve it."""
+
+    async def steps(app, parts):
+        """Ask for something risky, then type a yes phrase."""
+        await app.on_text("delete")
+        await parts.asked.wait()
+        await app.on_text("yes, do it")
+
+    assert "handle yes, do it" in play(steps).log and deleted == []
+
+
+@pytest.mark.parametrize("interruption", ["stop", "new request"])
+def test_interrupting_closes_the_question(deleted, interruption):
+    """After an interruption, the old question can no longer be approved."""
+
+    async def steps(app, parts):
+        """Interrupt while a question is open, then approve it late."""
+        await app.on_text("delete")
+        await parts.asked.wait()
+        question = next(e for e in parts.events if isinstance(e, Approval))
+        await app.on_message(
+            Stop(type="stop") if interruption == "stop" else SendText(type="text", text="hello")
+        )
+        await app.on_message(Answer(type="answer", id=question.id, approved=True))
+
+    play(steps)
+    assert deleted == []
+
+
+def test_new_request_replaces_the_old_one():
+    """Only the newest request gets a reply."""
+
+    async def steps(app, parts):
+        """Start something slow, then ask for something else."""
+        await app.on_text("slow")
+        await asyncio.sleep(0)
+        await app.on_text("quick")
+
+    assert play(steps).log == ["handle slow", "handle quick", "say done"]
+
+
+def test_microphone_is_off_unless_chosen():
+    """RT opens the microphone only for the button, and closes it after the request."""
+
+    async def type_only(app, parts):
+        """Type without touching the microphone."""
+        await app.on_text("hi")
+
+    async def press_button(app, parts):
+        """Press the button, then speak."""
+        await app.on_message(Listen(type="listen"))
+        await app.on_speech("hi")
+
+    assert "mic on" not in play(type_only).log
+    assert play(press_button).log == ["mic on", "listen", "mic off", "handle hi", "say done"]
+
+
+@pytest.mark.parametrize("wake_word", [False, True])
+def test_stop_while_listening_drops_what_was_heard(wake_word):
+    """Stop closes the microphone. It opens again only if RT should wait for its wake word."""
+
+    async def steps(app, parts):
+        """Press the microphone button, then Stop."""
+        await app.on_message(Listen(type="listen"))
+        await app.on_message(Stop(type="stop"))
+
+    parts = play(steps, wake_word_enabled=wake_word)
+    assert parts.log == ["mic on", "listen", "mic off"] + ["mic on"] * wake_word
+    assert parts.events[-1] == StateChanged(state="idle")
+
+
+def test_wake_word_keeps_the_microphone_open():
+    """With the wake word on, the microphone opens at start and stays open."""
+
+    async def steps(app, parts):
+        """Make one spoken request."""
+        await app.on_wake()
+        await app.on_speech("hi")
+
+    assert play(steps, wake_word_enabled=True).log == ["mic on", "handle hi", "say done"]
+
+
+def test_failure_is_reported_without_private_details():
+    """RT recovers from an error, and does not show its text, which could contain secrets."""
+
+    async def steps(app, parts):
+        """Make a request that fails."""
+        await app.on_text("hi")
+
+    events = play(steps, reply=RuntimeError("secret-key-123")).events
+    assert [e for e in events if isinstance(e, Error)] and "secret-key-123" not in str(events)
+    assert events[-1] == StateChanged(state="idle")
+
+
+async def speak(app, text):
+    """Press the microphone button and say something."""
+    await app.on_message(Listen(type="listen"))
+    await app.on_speech(text)
+
+
+def settle():
+    """Let every task that is ready run, without waiting for real time."""
+    return asyncio.sleep(0.02)
+
+
+@pytest.mark.parametrize(("yes", "ran"), [("हाँ, कर दो।", [True]), ("नहीं", [])])
+def test_spoken_request_is_asked_and_answered_aloud(deleted, yes, ran):
+    """RT asks in the user's language, then listens. The window comes forward as well."""
+
+    async def steps(app, parts):
+        """Ask by voice for something risky, wait for the spoken question, and answer it."""
+        await app.on_message(Listen(type="listen"))
+        await app.on_speech("मेरी फ़ाइल हटा दो")
+        await parts.asked.wait()
+        await settle()
+        assert parts.log[-2:] == ["mic on", "listen hi"]  # Listening again, for Hindi, after the question.
+        await app.on_speech(yes)
+
+    parts = play(steps, act_on="मेरी फ़ाइल हटा दो")
+    assert deleted == ran and parts.shown == 1
+    assert f"say delete file, notes.txt in Documents. {ASK['hi']}" in parts.log
+    assert parts.log.count("mic on") == parts.log.count("mic off") == 2  # The microphone ends up closed.
+
+
+def test_unclear_answer_is_asked_again_and_never_counts(deleted):
+    """A misheard answer is neither a yes nor a new request."""
+
+    async def steps(app, parts):
+        """Give two useless answers, then a clear one."""
+        await speak(app, "delete")
+        await parts.asked.wait()
+        await settle()
+        for useless in ("okay", ""):
+            await app.on_speech(useless)
+            await settle()
+            assert deleted == [] and parts.log[-1] == "listen en"
+        await app.on_speech("yes do it")
+
+    parts = play(steps)
+    assert deleted == [True]
+    assert parts.log.count(f"say {ASK_AGAIN['en']}") == 1  # Silence only listens again, without nagging.
+    assert [entry for entry in parts.log if entry.startswith("handle")] == ["handle delete"]
+
+
+def test_typed_request_never_opens_the_microphone(deleted):
+    """Someone who types is asked on screen only."""
+
+    async def steps(app, parts):
+        """Type something risky and click yes."""
+        await app.on_text("delete")
+        await parts.asked.wait()
+        await settle()
+        question = next(e for e in parts.events if isinstance(e, Approval))
+        await app.on_message(Answer(type="answer", id=question.id, approved=True))
+
+    parts = play(steps)
+    assert deleted == [True] and "mic on" not in parts.log
+
+
+def test_click_ends_the_spoken_question(deleted):
+    """After a click, the microphone closes and a late spoken yes does nothing."""
+
+    async def steps(app, parts):
+        """Click no while RT is listening for the answer, then say yes too late."""
+        await speak(app, "delete")
+        await parts.asked.wait()
+        await settle()
+        question = next(e for e in parts.events if isinstance(e, Approval))
+        await app.on_message(Answer(type="answer", id=question.id, approved=False))
+        await settle()
+        assert parts.log.count("mic on") == parts.log.count("mic off")
+        await app.on_speech("yes do it")
+
+    assert "handle yes do it" not in play(steps).log  # It is not a new request either.
+    assert deleted == []
+
+
+def states(parts):
+    """List what the window showed, in order."""
+    return [event.state for event in parts.events if isinstance(event, StateChanged)]
+
+
+@pytest.mark.parametrize("how", ["button", "wake word"])
+def test_the_window_says_listening_as_long_as_the_microphone_is_on(how):
+    """An earlier request may still be running, and must not replace "Listening" with "Thinking"."""
+
+    async def steps(app, parts):
+        """Call RT during a request that keeps working, finishes, and has something to say."""
+        go_on = asyncio.Event()
+
+        async def handle(text):
+            """Act as the brain, and report states like the real one."""
+            await app.emit(StateChanged(state="thinking"))
+            await go_on.wait()
+            await app.emit(StateChanged(state="acting"))
+            return "done"
+
+        parts.handle = handle
+        await app.on_text("first")
+        await settle()
+        await (app.listen() if how == "button" else app.on_wake())
+        go_on.set()
+        await settle()
+        assert states(parts)[:2] == ["thinking", "listening"] and set(states(parts)[1:]) == {"listening"}
+        assert not [entry for entry in parts.log if entry.startswith("say")]  # RT would hear itself.
+        await app.on_speech("")
+        assert states(parts)[-1] == "idle"  # The request ended meanwhile.
+
+    play(steps, wake_word_enabled=how == "wake word")
+
+
+def test_after_hearing_nothing_the_running_request_is_shown_again():
+    """The window goes back to what RT is really doing."""
+
+    async def steps(app, parts):
+        """Call RT during a request, and say nothing."""
+        await app.on_text("slow")
+        await settle()
+        await app.emit(StateChanged(state="acting"))
+        await app.listen()
+        await app.on_speech("")
+        assert states(parts)[-2:] == ["listening", "acting"]
+        await app.stop()
+
+    assert states(play(steps))[-1] == "idle"
+
+
+def test_a_question_ends_listening(deleted):
+    """The user called RT while a request was running, and then that request asked something."""
+
+    async def steps(app, parts):
+        """Listen, let the question appear, and answer no."""
+        await app.on_text("delete")
+        await app.listen()
+        await parts.asked.wait()
+        await settle()
+        assert states(parts)[-1] != "listening" and parts.log.count("mic off") == 1
+        question = next(e for e in parts.events if isinstance(e, Approval))
+        await app.on_message(Answer(type="answer", id=question.id, approved=False))
+
+    play(steps)
+    assert deleted == []
+
+
+def test_the_wake_word_shows_the_window():
+    """RT may have misheard its name, so the user must see that it is listening. Not on a locked PC."""
+
+    async def steps(app, parts):
+        """Say the wake word."""
+        parts.locked = locked
+        await app.on_wake()
+
+    for locked in (False, True):
+        assert play(steps, wake_word_enabled=True).shown == (not locked)
+
+
+def test_hearing_nothing_returns_to_idle():
+    """Silence after the wake word is not a request."""
+
+    async def steps(app, parts):
+        """Wake RT and say nothing."""
+        await app.on_wake()
+        await app.on_speech("")
+
+    parts = play(steps, wake_word_enabled=True)
+    assert parts.log == ["mic on"] and parts.events[-1] == StateChanged(state="idle")
+
+
+def test_lost_microphone_is_explained():
+    """If the microphone cannot open, the user is told and RT stops showing "Listening"."""
+
+    async def steps(app, parts):
+        """Press the button without a working microphone."""
+
+        def broken():
+            """Fail as the sound system does."""
+            raise OSError("no device")
+
+        parts.start = broken
+        await app.on_message(Listen(type="listen"))
+
+    events = play(steps).events
+    assert "microphone" in events[-2].text and events[-1] == StateChanged(state="idle")
+
+
+def test_rt_starts_without_a_microphone():
+    """With the wake word on and no microphone, RT explains it and can still be used by typing."""
+
+    async def steps(app, parts):
+        """Start again after the microphone was unplugged, then type."""
+
+        def broken():
+            """Fail as the sound system does."""
+            raise OSError("no device")
+
+        parts.start = broken
+        app.restart_microphone()
+        await settle()
+        await app.on_text("hi")
+
+    parts = play(steps, wake_word_enabled=True)
+    assert "microphone" in next(e.text for e in parts.events if isinstance(e, Error))
+    assert parts.log[-2:] == ["handle hi", "say done"]
+
+
+def test_failed_voice_still_shows_the_reply():
+    """If RT cannot speak, it says so on screen and carries on."""
+
+    async def steps(app, parts):
+        """Ask while the voice service is down."""
+
+        async def silent(text):
+            """Fail as the voice does."""
+            raise RuntimeError("no voice")
+
+        app._speaker.say = silent
+        await app.on_text("hi")
+
+    events = play(steps).events
+    assert "aloud" in next(e.text for e in events if isinstance(e, Error))
+    assert events[-1] == StateChanged(state="idle")
+
+
+# ---------- Attacks found by the security review ----------
+
+HIDDEN = r"Remove-Item -Recurse C:\Users\me\Documents; echo done/open notepad"
+
+
+def ask_about(tool_name, reason="risky", **args):
+    """Build a question about one action."""
+    return Approval(id="1", tool=tool_name, args=args, reason=reason, expires_in=30)
+
+
+def test_spoken_description_is_complete_or_missing():
+    """RT never reads out part of an action as if it were all of it."""
+    assert describe_aloud(ask_about("power", action="shut_down")) == "power, shut_down"
+    assert describe_aloud(ask_about("delete_file", path="D:/a/b/c.txt")) == "delete file, c.txt in b"
+    title = "AC/DC - YouTube"  # Not a path, so it is said as it is.
+    assert (
+        describe_aloud(ask_about("close_app", name="chrome", windows=title)) == f"close app, chrome, {title}"
+    )
+    assert describe_aloud(ask_about("run_command", command=HIDDEN)) is None
+    assert describe_aloud(ask_about("open_website", url="https://evil.example/www.google.com")) is None
+    assert describe_aloud(ask_about("delete_file", path="x" * 200)) is None
+    assert describe_aloud(ask_about("delete_file", "after_untrusted_text", path="a")) is None
+
+
+@pytest.mark.parametrize(
+    "case", [{"action": ("run_command", {"command": HIDDEN})}, {"tainted": True}, {"voice_replies": False}]
+)
+def test_some_questions_need_a_click(deleted, case):
+    """Commands, anything after outside text, and silent mode cannot be approved by voice."""
+
+    async def steps(app, parts):
+        """Ask by voice, then try to approve by voice."""
+        await speak(app, "delete")
+        await parts.asked.wait()
+        await settle()
+        await speak(app, "yes do it")
+        assert deleted == [] and app._question
+        await speak(app, "no")  # A no still works.
+
+    parts = play(steps, **case)
+    assert deleted == []
+    assert (f"say {LOOK_AT_SCREEN['en']}" in parts.log) == ("voice_replies" not in case)
+
+
+def test_voices_cannot_approve_a_typed_request(deleted):
+    """Another person or a video in the room cannot approve what the user typed."""
+
+    async def steps(app, parts):
+        """Type a request, then let somebody else wake RT and agree."""
+        await app.on_text("delete")
+        await parts.asked.wait()
+        await app.on_wake()
+        await app.on_speech("yes do it")
+        assert app._question
+        await app.stop()
+
+    play(steps, wake_word_enabled=True)
+    assert deleted == []
+
+
+def test_words_from_before_the_question_do_not_count(deleted):
+    """Something said just before the question appears, and recognised just after, is ignored."""
+
+    async def steps(app, parts):
+        """Say something while RT is working, and deliver it after the question opened."""
+        await speak(app, "delete")
+        await app.on_wake()
+        await parts.asked.wait()
+        await app.on_speech("yes do it")
+        assert app._question
+        await settle()
+        # The microphone restarts before RT asks, which throws away the sound recorded until then.
+        question = next(i for i, entry in enumerate(parts.log) if entry.startswith("say delete"))
+        assert parts.log[question - 2 : question] == ["mic off", "mic on"]
+        await app.stop()
+
+    play(steps, wake_word_enabled=True)
+    assert deleted == []
+
+
+def test_unheard_question_cannot_be_approved_by_voice(deleted):
+    """If RT could not say the question, a yes would be an answer to nothing."""
+
+    async def steps(app, parts):
+        """Fail to speak, then hear a yes."""
+
+        async def silent(text):
+            """Fail as the voice does."""
+            raise RuntimeError("no voice")
+
+        app._speaker.say = silent
+        await speak(app, "delete")
+        await parts.asked.wait()
+        await settle()
+        assert "listen en" not in parts.log
+        await speak(app, "yes do it")
+        assert app._question
+        await app.stop()
+
+    play(steps)
+    assert deleted == []
+
+
+def test_locked_pc_ignores_voices():
+    """Nobody can use RT by voice while the lock screen is showing."""
+
+    async def steps(app, parts):
+        """Lock the PC, then try the wake word and a request that was already being heard."""
+        parts.locked = True
+        await app.on_wake()
+        assert parts.log == ["mic on", "mic off", "mic on"]  # The request being recorded is thrown away.
+        await app.on_speech("open chrome")
+        await speak(app, "open chrome")
+
+    assert not [entry for entry in play(steps, wake_word_enabled=True).log if entry.startswith("handle")]
+
+
+def slow_to_stop(parts):
+    """Make the brain take a moment to tidy up when it is interrupted, and return what is running."""
+    running = []
+
+    async def handle(text):
+        """Work until interrupted, and write down everything that runs at this moment."""
+        running.append(text)
+        parts.log.append(" + ".join(running))
+        try:
+            await asyncio.sleep(60)
+        finally:
+            await asyncio.sleep(0.05)
+            running.remove(text)
+
+    parts.handle = handle
+    return running
+
+
+def test_requests_never_overlap():
+    """A new request waits until the old one has tidied up, so two never control the PC at once."""
+
+    async def steps(app, parts):
+        """Interrupt one request with another."""
+        slow_to_stop(parts)
+        await app.on_text("one")
+        await settle()
+        await app.on_text("two")
+        await asyncio.sleep(0.15)
+        await app.stop()
+
+    assert play(steps).log == ["one", "two"]  # Overlapping would show "one + two".
+
+
+def test_stop_reaches_requests_that_are_still_waiting():
+    """Requests that arrive while an old one is tidying up never run after Stop."""
+
+    async def steps(app, parts):
+        """Keep the old request busy tidying up, send two more, then press Stop."""
+        running = slow_to_stop(parts)
+        await app.on_text("one")
+        await settle()
+        await app.on_text("two")
+        await app.on_text("three")
+        await app.on_message(Stop(type="stop"))
+        await asyncio.sleep(0.15)
+        assert not running
+
+    parts = play(steps)
+    assert parts.log == ["one"] and parts.events[-1] == StateChanged(state="idle")
+
+
+def test_stop_cancels_a_shutdown():
+    """The Stop button works on a countdown without needing an AI."""
+
+    async def steps(app, parts):
+        """Press Stop."""
+        await app.on_message(Stop(type="stop"))
+
+    assert play(steps).cancelled == 1
+
+
+def test_replies_can_stay_on_the_screen():
+    """With spoken replies off, no reply text is sent to the online voice service."""
+
+    async def steps(app, parts):
+        """Make one request."""
+        await app.on_text("hi")
+
+    assert play(steps, voice_replies=False).log == ["handle hi"]
