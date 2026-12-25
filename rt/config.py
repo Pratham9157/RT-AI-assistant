@@ -20,6 +20,17 @@ WakeWord = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1,
 KEYRING_SERVICE = "RT assistant"  # The name shown in Windows Credential Manager.
 
 
+class Routine(BaseModel):
+    """Several things the user wants with one short phrase, such as "good night".
+
+    Only the user can write these, in the window. The AI has no action for it, because a routine
+    is a standing order. Its steps pass the safety gate like any other request.
+    """
+
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
+    steps: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=400)]
+
+
 class Settings(BaseModel):
     """The user's preferences, with the defaults for a new user."""
 
@@ -38,6 +49,13 @@ class Settings(BaseModel):
     voice: Literal["female", "male"] = "female"
     # The language to expect when listening. "auto" works it out from the speech.
     language: Literal["auto", "hi", "gu", "en"] = "auto"
+    # Every request takes these along, so there cannot be many.
+    routines: list[Routine] = Field(default=[], max_length=10)
+    # Off by default. When it is on, RT may send a picture of one window to the AI, for windows that
+    # cannot be read as text. A picture can show more than the user thinks of.
+    pictures_enabled: bool = False
+    # Off by default. Reminders only ring while RT is open, so some users want it to open by itself.
+    start_with_windows: bool = False
 
 
 def load_settings(path: Path = SETTINGS_FILE) -> Settings:

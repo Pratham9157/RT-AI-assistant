@@ -25,8 +25,9 @@ Related files: [DEVLOG.md](DEVLOG.md) is the dated history of every change, and
 brightness, media and power on the real PC (4), and typing into real windows (7). So far RT was tested
 with computer-made voices, pretend actions, and invisible windows.
 
-Not in version 1: macOS and Linux, phone app, smart-home devices, sending
-messages without the user watching, and long-term memory. They go on the roadmap.
+Not in version 1: long-term memory and pictures of the screen, which version 2 adds, see
+[section 10](#10-version-2). Still on the roadmap: macOS and Linux, phone app, smart-home devices, and
+acting or sending messages without the user watching.
 
 ## 2. How it fits together
 
@@ -246,3 +247,59 @@ M2 and M3 can be built at the same time because they touch different folders.
 - **[decisions/](decisions/)** holds one short record per major choice, with the options
   that were rejected.
 - An automated check fails if a Python function has no description.
+
+## 10. Version 2
+
+Version 1 waits for a request, does it, and forgets it. Version 2 knows the user, speaks up by itself
+at the right moment, and sees windows it cannot read. Everything in sections 1 to 9 still holds.
+
+### What "done" means
+
+| # | A user can... | Checked by |
+|---|---|---|
+| 10 | Say "remember that I park on level 3", ask about it next week, and delete it by voice or in the window | Tests with a pretend clock and file |
+| 11 | Ask for a reminder, once or repeating, and get it on time, or as soon as RT runs again | Same |
+| 12 | Write a routine such as "good night" and start it by voice, by typing or with one click | Tests with a pretend AI |
+| 13 | Ask about a window that has no readable text, such as a picture or a game | Tests on test windows; real AIs need the owner's keys |
+| 14 | Let RT open with Windows | Test with a temporary folder |
+
+### How it fits in
+
+```
+ "remember..."  -> agent loop -> SAFETY GATE -> notebook (one file on this PC)
+ "remind me..."                                   |            |
+                                                  v            v
+                              every request takes the    a clock looks once a second
+                              notes and routines along   and lets RT speak
+```
+
+| Part | Choice | Why not something else |
+|---|---|---|
+| Notes | A short list of sentences in one file, sent with every request | At most 40 notes fit in one request. A search over stored conversations would need more code, and would keep things the user never asked RT to keep |
+| Reminders | A list in the same file, compared with the clock once a second | Also right after the PC slept or its clock changed. Windows' own scheduler would need one entry per reminder and rights to start RT |
+| Routines | A name and a sentence, as a setting | The AI already turns sentences into actions, so no second language for steps is needed |
+| Pictures | A separate question to an AI that can see. The conversation gets only its words | The picture is not sent again with every later step, and the answering AI need not be able to see |
+
+### More safety rules
+
+These continue the list in section 4.
+
+13. **RT keeps only what the user asks it to keep.** Notes help the AI to answer, but never give
+    permission: the safety gate does not know them. After outside text, keeping a note asks first and
+    shows the whole note, so a web page cannot plant one unseen.
+14. **A reminder only speaks.** It never starts an action, because nobody may be watching. While the
+    PC is locked, RT only says that there is a reminder, not what it says.
+15. **Only the user writes routines,** in the window. Each step passes the safety gate as usual.
+16. **Pictures are off until the user turns them on.** RT then sends one window, never the whole screen
+    and never its own. What the AI says about a picture counts as outside text, and RT never clicks at
+    a place it only saw in a picture.
+
+### Build order
+
+| Milestone | Result | Who |
+|---|---|---|
+| **M7 Contracts** | The notebook, new settings and new messages | Lead |
+| **M8 Memory** | Actions for notes and reminders, the AI knows the time, notes and routines, RT rings | system-engineer, brain-engineer, Lead |
+| **M9 Eyes** | Pictures of one window, and AIs that can see | system-engineer, brain-engineer |
+| **M10 Window** | Notebook screen, ringing reminders, new settings, browser tests for the place of "Yes" | ui-engineer |
+| **M11 Release** | Security and quality reviews, documents, version 0.2.0 | All |

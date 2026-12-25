@@ -524,3 +524,22 @@ The security-reviewer found no way for a website or the AI to approve anything. 
   are already part of the commit for entry 27, because those files were new then.
 - **Not checked:** the project has no browser tests, so its own tests would not notice a later layout
   that moves "Yes" back. Whoever changes `Approval.tsx` has to measure it again.
+
+## 29. The plan and the shared parts of version 2: 2026-12-26 02:37
+
+| File, in order | What changed | Why |
+|---|---|---|
+| `docs/PLAN.md` | Section 10: what version 2 adds, how it fits in, and four more safety rules | Decided before any code, so that everyone builds the same thing |
+| `rt/notebook.py` | New. Keeps notes and reminders in one file, and says which reminders are due | The heart of memory and reminders. The AI, the window and the clock all use it |
+| `rt/config.py` | New settings: routines, pictures, and starting with Windows. The last two are off | |
+| `rt/events.py`, `ui/src/events.ts` | New messages for notes and reminders | The core and the window agree on these first |
+| `tests/test_notebook.py` | New | |
+
+- **Why these features:** long-term memory and pictures were the two things that the plan had put off
+  until after version 1. Reminders and routines came along because they are what makes an assistant act
+  like one, and they need little code once there is a notebook.
+- **Built beside version 1:** this work happens in a second working copy of the repository, on the
+  branch `phase-2`. The owner can try the finished version 1 meanwhile.
+- **Decided against:** reminders that do something, such as "open Spotify at 8". Nobody may be watching
+  then, so nobody could answer RT's question.
+- **Checked:** the rules for repeating, missed and ignored reminders, with a pretend clock.

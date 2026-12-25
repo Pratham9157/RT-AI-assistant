@@ -9,6 +9,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, TypeAdapter
 
 from rt.config import ProviderName, Settings, WakeWord
+from rt.notebook import Note, Reminder
 
 # What RT is doing right now. The orb has a different look for each one.
 State = Literal["idle", "listening", "thinking", "acting", "asking", "speaking"]
@@ -108,6 +109,17 @@ class Recording(BaseModel):
     text: str = ""  # Why it failed, in words for the user.
 
 
+class NotebookShown(BaseModel):
+    """All notes and reminders. Sent to each new window, and after every change.
+
+    A reminder with rang=True needs the user's attention until it is put away.
+    """
+
+    type: Literal["notebook"] = "notebook"
+    notes: list[Note]
+    reminders: list[Reminder]
+
+
 Event = (
     StateChanged
     | Message
@@ -119,6 +131,7 @@ Event = (
     | Error
     | SettingsShown
     | Recording
+    | NotebookShown
 )
 
 
@@ -200,6 +213,27 @@ class DeleteWord(_FromWindow):
     name: str = Field(max_length=40)
 
 
+class ForgetNote(_FromWindow):
+    """The user deleted a note. Answered by NotebookShown."""
+
+    type: Literal["forget_note"]
+    id: str
+
+
+class RemoveReminder(_FromWindow):
+    """The user deleted a reminder, or is done with one that rang. Answered by NotebookShown."""
+
+    type: Literal["remove_reminder"]
+    id: str
+
+
+class SnoozeReminder(_FromWindow):
+    """The user wants to hear a reminder that rang again in 10 minutes. Answered by NotebookShown."""
+
+    type: Literal["snooze_reminder"]
+    id: str
+
+
 ClientMessage = (
     SendText
     | Answer
@@ -211,6 +245,9 @@ ClientMessage = (
     | SaveKey
     | RecordWord
     | DeleteWord
+    | ForgetNote
+    | RemoveReminder
+    | SnoozeReminder
 )
 
 # Reads raw text from the window and picks the matching class using its "type" field.

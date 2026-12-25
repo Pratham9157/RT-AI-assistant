@@ -83,6 +83,15 @@ export interface Settings {
   voice_replies: boolean
   voice: 'female' | 'male' // Which one speaks, in every language.
   language: 'auto' | 'hi' | 'gu' | 'en'
+  routines: Routine[] // At most 10.
+  pictures_enabled: boolean // Whether RT may send a picture of a window to the AI.
+  start_with_windows: boolean
+}
+
+/** Several things the user wants with one short phrase. Only the window can change these. */
+export interface Routine {
+  name: string // 1 to 40 letters. Saying or typing it starts the routine.
+  steps: string // 1 to 400 letters, in the user's own words.
 }
 
 /** Everything the Settings screen shows. Sent when the window connects, and after every change. */
@@ -106,6 +115,28 @@ export interface Recording {
   text: string // Why it failed, in words for the user.
 }
 
+/** One thing the user asked RT to remember. */
+export interface Note {
+  id: string
+  text: string
+}
+
+/** Something RT says at a chosen time. */
+export interface Reminder {
+  id: string
+  text: string
+  at: string // Local time without a zone, such as "2026-12-26T15:00:00".
+  repeat: 'never' | 'daily' | 'weekdays' | 'weekly'
+  rang: boolean // True from the moment it rang until the user is done with it.
+}
+
+/** All notes and reminders. Sent when the window connects, and after every change. */
+export interface NotebookShown {
+  type: 'notebook'
+  notes: Note[]
+  reminders: Reminder[] // In the order of their time.
+}
+
 /** Every message the core can send. */
 export type RtEvent =
   | StateChanged
@@ -118,6 +149,7 @@ export type RtEvent =
   | ErrorEvent
   | SettingsShown
   | Recording
+  | NotebookShown
 
 // ---------- Window -> core ----------
 
@@ -136,6 +168,9 @@ export type ClientMessage =
   | { type: 'save_key'; provider: 'gemini' | 'groq' | 'xai'; key: string } // An empty key removes it.
   | { type: 'record_word'; name: string }
   | { type: 'delete_word'; name: string }
+  | { type: 'forget_note'; id: string }
+  | { type: 'remove_reminder'; id: string } // Also for "done" with one that rang.
+  | { type: 'snooze_reminder'; id: string } // Rings again in 10 minutes.
 
 // Written as a record so TypeScript reports an error if a new event type is not added here.
 const KNOWN: Record<RtEvent['type'], true> = {
@@ -149,6 +184,7 @@ const KNOWN: Record<RtEvent['type'], true> = {
   error: true,
   settings: true,
   recording: true,
+  notebook: true,
 }
 
 /**
