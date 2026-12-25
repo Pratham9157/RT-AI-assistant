@@ -222,18 +222,6 @@ def bring_to_front(window: Window) -> None:
     raise RuntimeError("Windows kept the window in the background. The user can click it in the taskbar.")
 
 
-def show_rt() -> None:
-    """Put RT's own window above all others, so the user sees a question or that RT is listening."""
-    for window in filter(is_rt, _windows()):
-        if window.minimised:
-            _user32.ShowWindowAsync(window.handle, 9)  # 9 restores it to its earlier size.
-        # Always-on-top (-1) for a moment, and then ordinary again (-2). Windows allows this even
-        # when the user is busy in another app, and the cursor stays there. 0x4013 means: keep the
-        # size and place, do not take the cursor, and do not wait.
-        for order in (-1, -2):
-            _user32.SetWindowPos(wintypes.HWND(window.handle), wintypes.HWND(order), 0, 0, 0, 0, 0x4013)
-
-
 @tool(Risk.SAFE)
 def focus_window(name: Name) -> str:
     """Bring an open window to the front. Give the app's name or part of the window's title."""

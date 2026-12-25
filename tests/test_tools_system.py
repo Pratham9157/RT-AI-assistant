@@ -162,21 +162,6 @@ def test_arrange_window(pc, monkeypatch):
     assert [call for call in pc.calls if call[0] == "ShowWindowAsync"] == changes
 
 
-def test_rt_comes_forward_without_taking_the_cursor(pc, monkeypatch):
-    """The user must see a question. What they are typing elsewhere must not land in RT."""
-    monkeypatch.setattr(system, "is_rt", lambda window: window.handle in (3, 5))  # Only 3 is minimised.
-    system.show_rt()
-    calls = [(name, *(getattr(arg, "value", arg) for arg in args)) for name, *args in pc.calls]
-    behind, front = 2**64 - 2, 2**64 - 1
-    assert calls == [
-        ("ShowWindowAsync", 3, 9),
-        ("SetWindowPos", 3, front, 0, 0, 0, 0, 0x4013),
-        ("SetWindowPos", 3, behind, 0, 0, 0, 0, 0x4013),
-        ("SetWindowPos", 5, front, 0, 0, 0, 0, 0x4013),
-        ("SetWindowPos", 5, behind, 0, 0, 0, 0, 0x4013),
-    ]
-
-
 def close(name):
     """Do what the safety gate does: find the windows, and then close them. No question is asked here."""
     return system.close_app(name, system._aim_to_close(name))

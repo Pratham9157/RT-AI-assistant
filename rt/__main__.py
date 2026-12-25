@@ -9,7 +9,9 @@ import asyncio
 import ctypes
 import secrets
 import socket
+import sys
 import threading
+import traceback
 from pathlib import Path
 
 import uvicorn
@@ -24,11 +26,13 @@ from rt.app import App
 from rt.brain.loop import Brain
 from rt.config import Settings, load_settings
 from rt.events import Error, Level, Listen, Message
+from rt.own_window import FULL, LOG_FILE, TITLE, OwnWindow, explain_without_console, show_first, tell
 from rt.preferences import Preferences
 from rt.server import Hub, create_app
+from rt.setup import ICON, join_shortcut
 from rt.shortcut import NAME, Shortcut
 
-UI_FOLDER = Path(__file__).parent.parent / "ui" / "dist"
+UI_FOLDER = Path(__file__).parent / "page"  # Built from the ui folder. See ui/vite.config.ts.
 START_TIMEOUT = 20.0  # Seconds to wait for the server before giving up.
 LOCK = "Local\\RT voice assistant"  # Windows gives this name to one program at a time.
 
@@ -76,7 +80,7 @@ def make_voice(app: App, hub: Hub, settings: Settings):
             await hub.emit(Message(role="rt", text=f"Downloading {model} for voice. This happens only once."))
 
     show_level = on_loop(lambda value: hub.emit(Level(value=value)))
-    speaker = Speaker(show_level)
+    speaker = Speaker(show_level, settings)
     listener = Listener(
         on_wake=on_loop(app.on_wake),
         on_text=on_loop(app.on_speech),
@@ -99,7 +103,7 @@ class Core:
         self._token = secrets.token_urlsafe(32)
         # Port 0 lets Windows choose a free port. 127.0.0.1 is reachable only from this PC.
         self._socket = socket.create_server(("127.0.0.1", 0))
-        self.window: webview.Window | None = None  # Set by main() once the window exists.
+        self._window = OwnWindow()
         self._origin = f"http://127.0.0.1:{self._socket.getsockname()[1]}"
         self._server: uvicorn.Server | None = None
         self._started = threading.Event()
@@ -126,8 +130,11 @@ class Core:
 
     def show_window(self) -> None:
         """Bring the window in front of the others."""
-        if self.window:
-            rt.tools.system.show_rt()
+        self._window.show()
+
+    def resize_window(self, small: bool) -> None:
+        """Make the window small and always on top, or full again."""
+        self._window.resize(small)
 
     def is_locked(self) -> bool:
         """Say whether the lock screen is showing."""
@@ -200,6 +207,22 @@ def is_first() -> bool:
 
 
 def main() -> None:
+    """Start RT, and make sure that the user hears about it if that fails."""
+    has_console = sys.stderr is not None
+    try:
+        run()
+    except SystemExit as reason:
+        if isinstance(reason.code, str) and not has_console:
+            tell(reason.code)
+        raise
+    except Exception:
+        traceback.print_exc()  # Written first, so the details are there when the user looks.
+        if not has_console:
+            tell(f"RT had to stop because of a problem. The details are in {LOG_FILE}")
+        raise SystemExit(1) from None
+
+
+def run() -> None:
     """Read the options, start RT, and show the window until the user closes it."""
     options = argparse.ArgumentParser(prog="rt", description="RT, a voice and text assistant for Windows")
     options.add_argument("--text-only", action="store_true", help="start without the microphone and voice")
@@ -210,15 +233,19 @@ def main() -> None:
         )
 
     if not is_first():
+        if show_first():
+            return
         raise SystemExit("RT is already running. Look for its window in the taskbar.")
+    join_shortcut()
+    explain_without_console()  # Not earlier, or a second copy would empty the log of the first.
 
     core = Core(chosen.text_only)
     core.start()
     try:
-        core.window = webview.create_window(
-            "RT", core.url, width=1280, height=800, min_size=(320, 320), background_color="#070d24"
+        webview.create_window(
+            TITLE, core.url, width=FULL[0], height=FULL[1], min_size=(320, 320), background_color="#070d24"
         )
-        webview.start()  # Returns when the window is closed.
+        webview.start(icon=str(ICON))  # Returns when the window is closed.
     finally:
         core.stop()
 

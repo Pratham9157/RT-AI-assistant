@@ -436,3 +436,31 @@ window. The old attacks failed. It found these smaller gaps in the new design:
 - **Git starts here.** Everything up to this entry is the first commit. From now on, each entry in this log
   has its own commit, so the exact changes can be seen next to the explanation.
 - **Checked before the first commit:** the files contain no keys, email addresses or personal folders.
+
+## 26. A small window, a choice of voice, and starting from an icon: 2026-12-25 23:18
+
+| File, in order | What changed | Why |
+|---|---|---|
+| `rt/config.py`, `rt/events.py`, `ui/src/events.ts` | New setting `voice`, new message `resize` | The core and the window agree on these first |
+| `rt/voice/speaker.py` | A female and a male voice for each language, also for the offline Windows voices | Planned for M5 but missing |
+| `rt/own_window.py` | New. Makes RT's window small and always on top, brings it forward, and shows errors without a console. `show_rt` moved here from `rt/tools/system.py` | Everything in `rt/tools/` can be used by the AI. RT's own window must stay out of its reach |
+| `rt/app.py`, `rt/__main__.py` | Use the new file. Starting RT a second time shows the running one | |
+| `rt/setup.py`, `rt/icon.ico` | New. RT's logo as a Windows icon, and a Start menu shortcut | "Pin to taskbar" would otherwise pin Python |
+| `ui/src/App.tsx`, `Status.tsx`, `icons.tsx` | The button that switches the size | Promised in section 6 of the plan but missing |
+| `ui/src/components/controls.tsx`, `VoiceSettings.tsx` | The choice of voice. It shares its look with the choice of language | |
+| `ui/src/orb/engine.ts`, `Orb.tsx`, `App.tsx` | Two fixes for the orb, see below | |
+| `ui/src/demo.ts`, `ui/src/demoSettings.ts` | The demo knows both new things | |
+| `ui/vite.config.ts`, `.gitignore` | The finished window is built into `rt/page` instead of `ui/dist` | An installed RT must contain it |
+| `tests/`, `ui/src/*.test.tsx`, `ui/screenshots/` | New tests, and 26 pictures taken again | |
+
+- **Correction:** the owner was told that only the installer was missing. That was wrong: the plan also
+  promised the small window and the choice of voice. Both are in this entry.
+- **Problems found:** after switching to the small window, the orb was missing for a moment and then flew
+  in. It now moves with the window. With reduced motion, a new message could push "Ready" under the orb.
+- **A test was not exact:** "words from before the question do not count" failed about one time in four on
+  Python 3.14. RT was right: the test sometimes delivered the "yes" after RT had asked aloud. It now
+  delivers it while RT is still asking, and it still fails when the rule is removed.
+- **Checked:** the size button was measured in 42 combinations of window size and scaling, and 24
+  accessibility scans found nothing. On a real but invisible window, RT went to the corner and back to
+  the exact earlier place without taking the cursor. All six voices answered, without playing them.
+- **Not checked:** RT's real window on the screen, and how the voices sound to a person.

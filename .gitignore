@@ -15,5 +15,6 @@ __pycache__/
 .ruff_cache/
 node_modules/
 dist/
+/rt/page/
 /models/
 /graphify-out/

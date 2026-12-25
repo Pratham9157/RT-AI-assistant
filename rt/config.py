@@ -34,6 +34,8 @@ class Settings(BaseModel):
     # Spoken replies use Microsoft's online voices, so their text leaves this PC. Turning this off
     # keeps replies on the screen only.
     voice_replies: bool = True
+    # Which of the two voices speaks. Both exist in all three languages.
+    voice: Literal["female", "male"] = "female"
     # The language to expect when listening. "auto" works it out from the speech.
     language: Literal["auto", "hi", "gu", "en"] = "auto"
 

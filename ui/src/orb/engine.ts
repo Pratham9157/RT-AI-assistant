@@ -476,9 +476,18 @@ export function createOrb(canvas: HTMLCanvasElement, measure: () => Places) {
     update()
   }
 
-  /** The window changed size. */
+  /** The window changed size. The letters move along with the orb's place at once. If they flew
+   *  there, the orb would be missing for a moment after the switch to the small window. */
   function resized(): void {
+    const before = places.slot
     resize()
+    const now = places.slot
+    const byX = now.x + now.width / 2 - (before.x + before.width / 2)
+    const byY = now.y + now.height / 2 - (before.y + before.height / 2)
+    for (let i = 0; i < count; i++) {
+      x[i]! += byX
+      y[i]! += byY
+    }
     if (calm) still()
   }
 

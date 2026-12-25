@@ -1,8 +1,8 @@
 /**
  * Build and test settings for RT's window.
  *
- * `npm run build` type-checks the code and writes the finished window to ui/dist, which the
- * Python core serves on 127.0.0.1.
+ * `npm run build` type-checks the code and writes the finished window to rt/page. It belongs to the
+ * Python package there, so an installed RT contains it. The Python core serves it on 127.0.0.1.
  */
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
@@ -43,7 +43,8 @@ function contentSecurityPolicy(): Plugin {
 export default defineConfig({
   plugins: [react(), tailwindcss(), contentSecurityPolicy()],
   // WebView2 updates itself with Edge, so the code does not need rewriting for old browsers.
-  build: { target: 'chrome120', assetsInlineLimit: 0 },
+  // Vite empties a folder outside ui/ only if told to. Without that, files of old builds would stay.
+  build: { target: 'chrome120', assetsInlineLimit: 0, outDir: '../rt/page', emptyOutDir: true },
   // jsdom gives tests a pretend page, so buttons and focus can be checked without a browser.
   test: { environment: 'jsdom', include: ['src/**/*.test.{ts,tsx}'] },
 })

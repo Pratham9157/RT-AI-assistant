@@ -6,7 +6,7 @@ import pytest
 
 from rt.app import ASK, ASK_AGAIN, LOOK_AT_SCREEN, App, describe_aloud
 from rt.config import Settings
-from rt.events import Answer, Approval, Error, Listen, SendText, StateChanged, Stop
+from rt.events import Answer, Approval, Error, Listen, ResizeWindow, SendText, StateChanged, Stop
 from rt.safety import Turn
 from rt.tools import registry
 from rt.tools.registry import Risk, tool
@@ -27,9 +27,14 @@ class Parts:
         self.events.append(event)
 
     def show_window(self):
-        """Act as the window coming forward, which happens once per question."""
+        """Act as the window coming forward, which happens for a question and for the wake word."""
         self.shown += 1
-        self.loop.call_soon_threadsafe(self.asked.set)
+        if self.app._question:
+            self.loop.call_soon_threadsafe(self.asked.set)
+
+    def resize_window(self, small):
+        """Act as the window changing its size."""
+        self.log.append(f"small {small}")
 
     def is_locked(self):
         """Act as Windows saying whether the PC is locked."""
@@ -130,6 +135,19 @@ def test_text_is_answered_and_spoken():
     parts = play(steps)
     assert parts.log == ["handle ક્રોમ ખોલો", "say done"]
     assert parts.events[-1] == StateChanged(state="idle")
+
+
+def test_the_window_can_be_made_small():
+    """The button in the window reaches Windows, and does not disturb a request."""
+
+    async def steps(app, parts):
+        """Press the button during a request."""
+        await app.on_text("hi")
+        await app.on_message(ResizeWindow(type="resize", small=True))
+        await app.on_message(ResizeWindow(type="resize", small=False))
+
+    log = play(steps).log
+    assert [entry for entry in log if "small" in entry] == ["small True", "small False"] and "say done" in log
 
 
 def test_typing_never_answers_a_question(deleted):
@@ -520,12 +538,22 @@ def test_words_from_before_the_question_do_not_count(deleted):
     """Something said just before the question appears, and recognised just after, is ignored."""
 
     async def steps(app, parts):
-        """Say something while RT is working, and deliver it after the question opened."""
+        """Say something while RT is working, and deliver it while RT still reads the question aloud."""
+        finished = asyncio.Event()
+
+        async def say_slowly(text):
+            """Speak until the test says that RT has finished."""
+            await parts.say(text)
+            await finished.wait()
+
+        app._speaker.say = say_slowly
         await speak(app, "delete")
         await app.on_wake()
         await parts.asked.wait()
+        await settle()
         await app.on_speech("yes do it")
         assert app._question
+        finished.set()
         await settle()
         # The microphone restarts before RT asks, which throws away the sound recorded until then.
         question = next(i for i, entry in enumerate(parts.log) if entry.startswith("say delete"))

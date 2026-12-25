@@ -18,6 +18,7 @@ from rt.events import (
     Event,
     Listen,
     Message,
+    ResizeWindow,
     SendText,
     State,
     StateChanged,
@@ -90,6 +91,9 @@ class PC(Protocol):
 
     def show_window(self) -> None:
         """Bring RT's window to the front."""
+
+    def resize_window(self, small: bool) -> None:
+        """Make RT's window small and always on top, or full again."""
 
     def is_locked(self) -> bool:
         """Say whether the lock screen is showing."""
@@ -197,6 +201,8 @@ class App:
                 self.gate.answer(call_id, approved)
             case Listen():
                 await self.listen()
+            case ResizeWindow(small=small):
+                await asyncio.to_thread(self._pc.resize_window, small)  # Waits for the window.
             case Stop():
                 # First of all, so a shutdown that is counting down cannot win the race.
                 self._pc.cancel_power()

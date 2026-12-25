@@ -15,7 +15,7 @@ import { Announcer, ConnectionNotice, detailOf, Problems, ProviderNote, StateLab
 import type { Link, Listener } from './connection'
 import { titleOf } from './describe'
 import type { ClientMessage } from './events'
-import { SettingsIcon } from './icons'
+import { LargerIcon, SettingsIcon, SmallerIcon } from './icons'
 import type { Look } from './orb/engine'
 import { Orb, type OrbHandle } from './orb/Orb'
 import { reduce, START, STATUS_WORDS, type WindowState } from './state'
@@ -34,6 +34,11 @@ function useCompact(): boolean {
     () => COMPACT.matches,
   )
 }
+
+/** The round buttons in the top bar. */
+const TOP_BUTTON =
+  'grid size-10 place-items-center rounded-full border border-thread hover:bg-raised disabled:border-seam ' +
+  'disabled:text-thread disabled:hover:bg-transparent compact:size-8'
 
 /** What the orb should look like. An open question always wins, because it needs the user. */
 function lookOf(state: WindowState): Look {
@@ -123,14 +128,14 @@ export function App({ demo, start }: AppProps) {
         look={look}
         line={state.lines.at(-1)}
         word={teaching}
-        layout={`${state.actions.length}/${state.questions.length}/${compact}/${settingsOpen}`}
+        layout={`${state.actions.length}/${state.questions.length}/${compact}/${settingsOpen}/${state.problems.map((each) => each.key)}`}
         handle={orb}
       />
       {/* Settings covers everything except the orb, so this part fades out completely. */}
       <div
         className={`relative mx-auto flex h-full max-w-[1600px] flex-col gap-4 px-8 pt-5 pb-7 transition-opacity duration-300 compact:gap-1.5 compact:p-3 ${settingsOpen ? 'opacity-0' : ''}`}
       >
-        <header className="flex items-start justify-between gap-4">
+        <header className="flex items-start justify-between gap-4 compact:items-center">
           <div className="flex shrink-0 items-center gap-3">
             <h1 className="wide text-2xl leading-none font-bold compact:text-base">RT</h1>
             {demo && (
@@ -140,18 +145,32 @@ export function App({ demo, start }: AppProps) {
             )}
           </div>
           <div className="flex min-w-0 items-start gap-4 compact:items-center compact:gap-2">
-            <ProviderNote provider={state.provider} />
-            <button
-              ref={gear}
-              type="button"
-              onClick={() => dispatch({ kind: 'screen', screen: 'settings' })}
-              disabled={!state.settings} // Nothing to show until the core has sent the settings.
-              aria-label="Settings"
-              title="Settings"
-              className="-mt-1.5 grid size-10 shrink-0 place-items-center rounded-full border border-thread hover:bg-raised disabled:border-seam disabled:text-thread disabled:hover:bg-transparent compact:-my-1 compact:size-8"
-            >
-              <SettingsIcon />
-            </button>
+            <ProviderNote provider={state.provider} compact={compact} />
+            <div className="-mt-1.5 flex shrink-0 gap-2 compact:-my-1">
+              {/* It follows the layout on screen, so it is also right after resizing by hand. One button
+                  for both directions keeps the focus when the layout changes. */}
+              <button
+                type="button"
+                onClick={() => send({ type: 'resize', small: !compact })}
+                disabled={!connected} // Only the core can resize the window.
+                aria-label={compact ? 'Switch to the full window' : 'Switch to the small window'}
+                title={compact ? 'Switch to the full window' : 'Switch to the small window, which stays above other apps'}
+                className={TOP_BUTTON}
+              >
+                {compact ? <LargerIcon /> : <SmallerIcon />}
+              </button>
+              <button
+                ref={gear}
+                type="button"
+                onClick={() => dispatch({ kind: 'screen', screen: 'settings' })}
+                disabled={!state.settings} // Nothing to show until the core has sent the settings.
+                aria-label="Settings"
+                title="Settings"
+                className={TOP_BUTTON}
+              >
+                <SettingsIcon />
+              </button>
+            </div>
           </div>
         </header>
 

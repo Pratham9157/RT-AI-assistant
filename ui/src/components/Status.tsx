@@ -42,14 +42,14 @@ export function StateLabel({ look, state }: { look: Look; state: WindowState }) 
   )
 }
 
-/** Which AI is answering, and why RT switched if it did. */
-export function ProviderNote({ provider }: { provider: Provider | null }) {
+/** Which AI is answering, and why RT switched if it did. A small window has room for fewer words. */
+export function ProviderNote({ provider, compact }: { provider: Provider | null; compact: boolean }) {
   if (!provider) return null
   return (
     // A small window has no room for the note, so it becomes a tooltip there.
     <div title={provider.note || undefined} className="min-w-0 text-right compact:truncate compact:text-xs">
-      <p className="truncate">
-        <span className="text-mist">Answered by</span> <span className="font-medium">{provider.name}</span>
+      <p className="text-balance compact:truncate">
+        <span className="text-mist">{compact ? 'AI:' : 'Answered by'}</span> <span className="font-medium">{provider.name}</span>
       </p>
       {provider.note && <p className="text-sm text-mist compact:hidden">{provider.note}</p>}
     </div>

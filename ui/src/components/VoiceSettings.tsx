@@ -1,5 +1,5 @@
 /**
- * The voice part of Settings: the language, spoken replies, and the words that wake RT.
+ * The voice part of Settings: the language, spoken replies and their voice, and the words that wake RT.
  */
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject, type SyntheticEvent } from 'react'
 import type { Recording, Settings, SettingsShown } from '../events'
@@ -7,7 +7,7 @@ import { AlertIcon, DoneIcon, FailedIcon } from '../icons'
 import { MOST_WORDS, wordProblem } from '../settings'
 import type { Edits } from '../state'
 import { LANG, scriptOf } from '../text'
-import { BUTTON, FIELD, Switch } from './controls'
+import { BUTTON, Choice, FIELD, Switch } from './controls'
 
 // Each language is shown with its first letter in its own ink, the same inks as in the orb.
 const LANGUAGES: { value: Settings['language']; name: string; own?: string; letters: ReactNode }[] = [
@@ -24,6 +24,11 @@ const LANGUAGES: { value: Settings['language']; name: string; own?: string; lett
   { value: 'hi', name: 'Hindi', own: 'हिन्दी', letters: <span className="text-saffron">अ</span> },
   { value: 'gu', name: 'Gujarati', own: 'ગુજરાતી', letters: <span className="text-mint">અ</span> },
   { value: 'en', name: 'English', letters: 'A' },
+]
+
+const VOICES: { value: Settings['voice']; name: string }[] = [
+  { value: 'female', name: 'Female' },
+  { value: 'male', name: 'Male' },
 ]
 
 interface VoiceSettingsProps {
@@ -67,17 +72,12 @@ export function VoiceSettings({ shown, recording, meter, onEdit, onRecord, onSto
         </p>
         <div className="mt-2 grid grid-cols-2 gap-2">
           {LANGUAGES.map(({ value, name, own, letters }) => (
-            <label
+            <Choice
               key={value}
-              className="group relative flex cursor-pointer items-center gap-3 rounded-md border border-thread px-3 py-2 outline-offset-3 outline-saffron hover:bg-raised has-checked:border-ivory has-checked:bg-raised has-focus-visible:outline-2 has-disabled:cursor-not-allowed has-disabled:opacity-60 compact:gap-2 compact:px-2"
+              group="language"
+              checked={settings.language === value}
+              onChoose={() => onEdit({ language: value })}
             >
-              <input
-                type="radio"
-                name="language"
-                checked={settings.language === value}
-                onChange={() => onEdit({ language: value })}
-                className="sr-only"
-              />
               <span aria-hidden className="text-2xl leading-none font-semibold whitespace-nowrap compact:text-xl">
                 {letters}
               </span>
@@ -89,18 +89,34 @@ export function VoiceSettings({ shown, recording, meter, onEdit, onRecord, onSto
                 )}{' '}
                 {name}
               </span>
-              <DoneIcon className="invisible size-5 shrink-0 group-has-checked:visible compact:absolute compact:top-1 compact:right-1 compact:size-4" />
-            </label>
+            </Choice>
           ))}
         </div>
       </fieldset>
 
-      <Switch
-        label="Spoken replies"
-        about="RT reads its replies aloud. Their text goes to Microsoft’s online voices. When this is off, replies only appear on the screen."
-        on={settings.voice_replies}
-        onChange={(on) => onEdit({ voice_replies: on })}
-      />
+      {/* Closer together than the other settings, because the voice belongs to the switch. */}
+      <div className="flex flex-col gap-3">
+        <Switch
+          label="Spoken replies"
+          about="RT reads its replies aloud. Their text goes to Microsoft’s online voices. When this is off, replies only appear on the screen."
+          on={settings.voice_replies}
+          onChange={(on) => onEdit({ voice_replies: on })}
+        />
+        {/* Without spoken replies the voice would change nothing, so the text says what to do first. */}
+        <fieldset disabled={!settings.voice_replies} aria-describedby="speaker-about">
+          <legend className="font-medium">RT’s voice</legend>
+          <p id="speaker-about" className="text-sm text-mist">
+            {settings.voice_replies ? 'Both speak Hindi, Gujarati and English.' : 'Turn on spoken replies to choose a voice.'}
+          </p>
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            {VOICES.map(({ value, name }) => (
+              <Choice key={value} group="voice" checked={settings.voice === value} onChoose={() => onEdit({ voice: value })}>
+                <span className="min-w-0 flex-1">{name}</span>
+              </Choice>
+            ))}
+          </div>
+        </fieldset>
+      </div>
       <Switch
         label="Wake word"
         about={`Say a wake word to call RT without touching the PC. The microphone then stays open, and the sound stays on this PC until RT wakes.${count === 0 ? ' Add a wake word below first.' : ''}`}

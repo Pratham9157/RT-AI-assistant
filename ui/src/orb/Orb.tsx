@@ -69,7 +69,7 @@ interface OrbProps {
   look: Look
   line: Line | undefined // The newest line of conversation.
   word: string | undefined // Spelled instead of the conversation, while a wake word is recorded.
-  layout: string // Changes whenever cards or questions appear, so a still orb can redraw.
+  layout: string // Changes whenever something appears that moves the orb, so a still orb can redraw.
   handle: RefObject<OrbHandle | null> // Gives the app a direct way to report loudness.
 }
 

@@ -19,14 +19,14 @@ import edge_tts
 import numpy as np
 import soundfile
 
+from rt.config import Settings
 from rt.voice import audio
 
 Language = Literal["hi", "gu", "en"]
 
-VOICES: dict[Language, str] = {
-    "hi": "hi-IN-SwaraNeural",
-    "gu": "gu-IN-DhwaniNeural",
-    "en": "en-IN-NeerjaNeural",
+VOICES: dict[str, dict[Language, str]] = {
+    "female": {"hi": "hi-IN-SwaraNeural", "gu": "gu-IN-DhwaniNeural", "en": "en-IN-NeerjaNeural"},
+    "male": {"hi": "hi-IN-MadhurNeural", "gu": "gu-IN-NiranjanNeural", "en": "en-IN-PrabhatNeural"},
 }
 # Windows language codes, best match first. English prefers India, then Britain, then the US.
 WINDOWS_CODES: dict[Language, list[str]] = {"hi": ["439"], "gu": ["447"], "en": ["4009", "809", "409"]}
@@ -119,11 +119,11 @@ def split(text: str) -> list[Piece]:
 # ---------- Making the sound ----------
 
 
-async def _online_voice(piece: Piece) -> np.ndarray:
+async def _online_voice(piece: Piece, voice: str) -> np.ndarray:
     """Ask Microsoft's voice service to read some text."""
     # Its own retries are off because Speaker._fetch already retries every kind of failure.
     request = edge_tts.Communicate(
-        piece.text, VOICES[piece.language], connect_timeout=5, receive_timeout=10, max_retries=0
+        piece.text, VOICES[voice][piece.language], connect_timeout=5, receive_timeout=10, max_retries=0
     )
     mp3 = b"".join([chunk["data"] async for chunk in request.stream() if chunk["type"] == "audio"])
     samples, rate = soundfile.read(io.BytesIO(mp3), dtype="float32")
@@ -142,7 +142,7 @@ def _without_silence(samples: np.ndarray) -> np.ndarray:
     return samples[first : loud[-1] + int(PAUSE * audio.VOICE_RATE)]
 
 
-def _windows_voice(piece: Piece) -> np.ndarray:
+def _windows_voice(piece: Piece, wanted: str) -> np.ndarray:
     """Read some text with a voice installed in Windows. Raises NoVoiceError if none matches."""
     import comtypes.client
 
@@ -156,7 +156,8 @@ def _windows_voice(piece: Piece) -> np.ndarray:
         category.SetId(folder, False)
         found = [t for t in category.EnumerateTokens() if code in t.GetAttribute("Language").split(";")]
         if found:
-            voice = found[0]
+            # The other voice is better than none.
+            voice = next((t for t in found if t.GetAttribute("Gender").lower() == wanted), found[0])
             break
     if voice is None:
         raise NoVoiceError(piece.language)
@@ -233,10 +234,13 @@ class Speaker:
 
     speaking: bool  # True while sound is coming out. The listener uses it to ignore RT's voice.
 
-    def __init__(self, on_level: Callable[[float], None]) -> None:
-        """Prepare to speak. Nothing is opened until there is something to say."""
+    def __init__(self, on_level: Callable[[float], None], settings: Settings) -> None:
+        """Prepare to speak. Nothing is opened until there is something to say.
+
+        The settings are shared, so another voice is used from the next reply on.
+        """
         self.speaking = False
-        self._on_level = on_level
+        self._on_level, self._settings = on_level, settings
         self._requests = asyncio.Semaphore(MAX_REQUESTS)
         self._turn = asyncio.Lock()  # One reply at a time, in the order they were requested.
         self._replies: set[asyncio.Task[None]] = set()  # Replies being spoken or waiting.
@@ -299,13 +303,14 @@ class Speaker:
 
     async def _fetch(self, piece: Piece) -> np.ndarray:
         """Get the sound for one sentence, from the online service or else from Windows."""
+        voice = self._settings.voice
         async with self._requests:
             for attempt in range(1, TRIES + 1):
                 try:
-                    return await _online_voice(piece)
+                    return await _online_voice(piece, voice)
                 except (aiohttp.ClientConnectorError, TimeoutError):
                     break  # The service cannot be reached at all, so more tries only add a delay.
                 except Exception:  # Refused, cut off, or damaged sound. Usually works next time.
                     if attempt < TRIES:
                         await asyncio.sleep(RETRY_DELAY * attempt)
-        return await asyncio.to_thread(_windows_voice, piece)
+        return await asyncio.to_thread(_windows_voice, piece, voice)

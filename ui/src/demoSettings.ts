@@ -21,6 +21,7 @@ export function pretendSettings(send: (event: RtEvent) => void, kind: string) {
       wake_word_enabled: false,
       wake_words: ['RT'],
       voice_replies: true,
+      voice: 'female',
       language: 'auto',
     },
     ready: { claude_code: true, gemini: !newUser, groq: false, xai: false, ollama: false },

@@ -158,6 +158,13 @@ class Stop(_FromWindow):
     type: Literal["stop"]
 
 
+class ResizeWindow(_FromWindow):
+    """The user wants the small window, which stays above other apps, or the full one again."""
+
+    type: Literal["resize"]
+    small: bool
+
+
 class OpenSettings(_FromWindow):
     """The Settings screen was opened, so RT checks again what is ready. Answered by SettingsShown."""
 
@@ -194,7 +201,16 @@ class DeleteWord(_FromWindow):
 
 
 ClientMessage = (
-    SendText | Answer | Listen | Stop | OpenSettings | SaveSettings | SaveKey | RecordWord | DeleteWord
+    SendText
+    | Answer
+    | Listen
+    | Stop
+    | ResizeWindow
+    | OpenSettings
+    | SaveSettings
+    | SaveKey
+    | RecordWord
+    | DeleteWord
 )
 
 # Reads raw text from the window and picks the matching class using its "type" field.

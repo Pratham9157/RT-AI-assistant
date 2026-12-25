@@ -81,6 +81,7 @@ export interface Settings {
   wake_word_enabled: boolean
   wake_words: string[] // Typed ones, 1 to 40 letters each, at most 10.
   voice_replies: boolean
+  voice: 'female' | 'male' // Which one speaks, in every language.
   language: 'auto' | 'hi' | 'gu' | 'en'
 }
 
@@ -129,6 +130,7 @@ export type ClientMessage =
   | { type: 'answer'; id: string; approved: boolean }
   | { type: 'listen' }
   | { type: 'stop' }
+  | { type: 'resize'; small: boolean } // The small window stays above other apps.
   | { type: 'open_settings' }
   | { type: 'save_settings'; settings: Settings }
   | { type: 'save_key'; provider: 'gemini' | 'groq' | 'xai'; key: string } // An empty key removes it.

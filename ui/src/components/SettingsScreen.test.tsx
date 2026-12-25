@@ -25,6 +25,7 @@ const saved: SettingsShown = {
     wake_word_enabled: false,
     wake_words: ['RT'],
     voice_replies: true,
+    voice: 'female',
     language: 'auto',
   },
   ready: { claude_code: true, gemini: false, groq: false, xai: false, ollama: false },
@@ -114,6 +115,30 @@ test('a second quick change keeps the first one, also while older answers arrive
   expect(control<HTMLInputElement>('ગુજરાતી').checked).toBe(true)
   click('Move Gemini up')
   expect(lastSave()).toMatchObject({ voice_replies: false, language: 'gu', provider_order: ['gemini', 'claude_code', 'groq', 'xai', 'ollama'] })
+})
+
+test('a changed voice is saved, and all other settings stay the same', () => {
+  const others = { ...saved.settings, wake_words: ['RT', 'Jarvis'], language: 'hi' as const, claude_code_enabled: true }
+  open({ settings: others })
+  expect(control<HTMLInputElement>('Female').checked).toBe(true)
+  click('Male')
+  expect(all('save_settings')).toEqual([{ type: 'save_settings', settings: { ...others, voice: 'male' } }])
+  expect(control<HTMLInputElement>('Male').checked).toBe(true)
+  expect(control<HTMLInputElement>('हिन्दी').checked).toBe(true) // The two groups do not affect each other.
+})
+
+test('without spoken replies the voice cannot be changed, and the screen says why', () => {
+  open()
+  const about = () => document.querySelector('#speaker-about')!.textContent
+  expect(about()).toBe('Both speak Hindi, Gujarati and English.')
+  click('Spoken replies')
+  expect(about()).toBe('Turn on spoken replies to choose a voice.')
+  click('Male')
+  expect(lastSave()).toEqual({ ...saved.settings, voice_replies: false }) // Still the save of the switch.
+  expect(control<HTMLInputElement>('Female').checked).toBe(true) // The earlier choice is kept.
+  click('Spoken replies')
+  click('Male')
+  expect(lastSave()).toEqual({ ...saved.settings, voice: 'male' })
 })
 
 test('a change the core did not keep is taken back on the screen', () => {

@@ -7,6 +7,7 @@ import time
 import numpy as np
 import pytest
 
+from rt.config import Settings
 from rt.voice import audio, speaker
 from rt.voice.speaker import NoVoiceError, Piece, Speaker, split
 
@@ -85,7 +86,7 @@ def world(monkeypatch):
         here.speakers.append(FakeSpeakers(fill, here.pause))
         return here.speakers[-1]
 
-    async def online(piece):
+    async def online(piece, voice):
         """Return sound whose strength is the number in the text, such as "say 0.3"."""
         await asyncio.sleep(0.01)
         return np.full(6000, float(piece.text.split()[1].rstrip(".")), np.float32)
@@ -100,7 +101,7 @@ def world(monkeypatch):
 def speaker_with_signal():
     """Return a Speaker, and an event that is set when its first sound comes out."""
     playing, loop = asyncio.Event(), asyncio.get_running_loop()
-    return Speaker(lambda level: loop.call_soon_threadsafe(playing.set)), playing
+    return Speaker(lambda level: loop.call_soon_threadsafe(playing.set), Settings()), playing
 
 
 def test_sentences_play_in_order_and_speaking_is_set(world):
@@ -109,7 +110,7 @@ def test_sentences_play_in_order_and_speaking_is_set(world):
     async def go():
         """Speak three sentences, and note the state when the first sound comes out."""
         states = []
-        rt = Speaker(lambda level: states.append((rt.speaking, level)))
+        rt = Speaker(lambda level: states.append((rt.speaking, level)), Settings())
         assert rt.speaking is False
         await rt.say("Say 0.1 now. Say 0.2 now. Say 0.3 now.")
         assert rt.speaking is False
@@ -165,7 +166,7 @@ def test_at_most_three_requests_at_once_and_retries(world, monkeypatch):
     """The service is never flooded, and a dropped request is tried again."""
     now, most, calls = 0, 0, {}
 
-    async def flaky(piece):
+    async def flaky(piece, voice):
         """Fail the first time for every sentence, and count how many run together."""
         nonlocal now, most
         now += 1
@@ -178,19 +179,40 @@ def test_at_most_three_requests_at_once_and_retries(world, monkeypatch):
         return np.full(100, 0.5, np.float32)
 
     monkeypatch.setattr(speaker, "_online_voice", flaky)
-    monkeypatch.setattr(speaker, "_windows_voice", lambda piece: pytest.fail("the retry should have worked"))
-    asyncio.run(Speaker(lambda level: None).say(" ".join(f"Number {i} here." for i in range(9))))
+    monkeypatch.setattr(speaker, "_windows_voice", lambda *_: pytest.fail("the retry should have worked"))
+    asyncio.run(Speaker(lambda level: None, Settings()).say(" ".join(f"Number {i} here." for i in range(9))))
     assert most == 3 and set(calls.values()) == {2}
+
+
+def test_the_chosen_voice_speaks(world, monkeypatch):
+    """A change in Settings is heard from the next reply on, and works in all three languages."""
+    used, settings = [], Settings()
+
+    async def online(piece, voice):
+        """Record which voice was asked for."""
+        used.append(speaker.VOICES[voice][piece.language])
+        return np.full(100, 0.5, np.float32)
+
+    monkeypatch.setattr(speaker, "_online_voice", online)
+    rt = Speaker(lambda level: None, settings)
+    for settings.voice in ("female", "male"):
+        for text in ("Hello there.", "नमस्ते।", "કેમ છો?"):
+            asyncio.run(Speaker(lambda level: None, settings).say(text))
+    assert used == [
+        "en-IN-NeerjaNeural", "hi-IN-SwaraNeural", "gu-IN-DhwaniNeural",
+        "en-IN-PrabhatNeural", "hi-IN-MadhurNeural", "gu-IN-NiranjanNeural",
+    ]  # fmt: skip
+    assert rt.speaking is False
 
 
 def test_windows_voice_is_the_backup(world, monkeypatch):
     """When the service keeps failing, Windows speaks if it can. If not, the lead is told."""
 
-    async def broken(piece):
+    async def broken(piece, voice):
         """Fail every time."""
         raise ConnectionResetError
 
-    def windows(piece):
+    def windows(piece, voice):
         """Act like this PC, which only has English voices."""
         if piece.language != "en":
             raise NoVoiceError(piece.language)
@@ -198,10 +220,10 @@ def test_windows_voice_is_the_backup(world, monkeypatch):
 
     monkeypatch.setattr(speaker, "_online_voice", broken)
     monkeypatch.setattr(speaker, "_windows_voice", windows)
-    asyncio.run(Speaker(lambda level: None).say("Hello there."))
+    asyncio.run(Speaker(lambda level: None, Settings()).say("Hello there."))
     assert world.speakers[0].values() == [0.7]
 
-    rt = Speaker(lambda level: None)
+    rt = Speaker(lambda level: None, Settings())
     with pytest.raises(NoVoiceError, match="No Gujarati voice is available") as problem:
         asyncio.run(rt.say("કેમ છો?"))
     assert problem.value.language == "gu" and rt.speaking is False
@@ -227,7 +249,7 @@ def test_unplugged_speakers_do_not_leave_rt_deaf(world, monkeypatch):
 
     monkeypatch.setattr(audio, "open_speakers", lambda fill: Dead())
     monkeypatch.setattr(speaker.asyncio, "wait_for", no_patience)
-    rt = Speaker(lambda level: None)
+    rt = Speaker(lambda level: None, Settings())
     with pytest.raises(RuntimeError, match="speakers stopped"):
         asyncio.run(rt.say("Say 0.1 now."))
     assert rt.speaking is False

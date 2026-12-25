@@ -146,6 +146,11 @@ export function startDemo(listener: Listener, kind: string): Link {
         run++ // Ends the script at its next step.
         listener.onEvent({ type: 'state', state: 'idle' })
         listener.onEvent({ type: 'error', text: 'Demo stopped. Reload the page to play it again.' })
+      } else if (message.type === 'resize') {
+        // A web page cannot resize the browser, so say how to see the other layout instead.
+        const [size, view] = message.small ? ['smaller', 'small'] : ['bigger', 'full']
+        const text = `The demo cannot resize this window. Make it ${size} yourself to see the ${view} view.`
+        listener.onEvent({ type: 'error', text })
       } else {
         listener.onEvent({ type: 'error', text: 'This is only a demo, so RT cannot hear or do anything.' })
       }

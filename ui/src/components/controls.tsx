@@ -1,7 +1,9 @@
 /**
- * The buttons, text fields and switches of the Settings screen, so all of them look and work alike.
+ * The buttons, text fields, switches and choices of the Settings screen, so all of them look and
+ * work alike.
  */
-import { useId } from 'react'
+import { useId, type ReactNode } from 'react'
+import { DoneIcon } from '../icons'
 
 /** An ordinary button. `aria-disabled` looks disabled but keeps the keyboard focus. */
 export const BUTTON =
@@ -48,5 +50,23 @@ export function Switch({ label, about, on, disabled, onChange }: SwitchProps) {
         className="switch mt-0.5"
       />
     </div>
+  )
+}
+
+interface ChoiceProps {
+  group: string // The same for all options that belong together, so the arrow keys move between them.
+  checked: boolean
+  onChoose: () => void
+  children: ReactNode
+}
+
+/** One option of several. A tick marks the chosen one, so it does not depend on colour. */
+export function Choice({ group, checked, onChoose, children }: ChoiceProps) {
+  return (
+    <label className="group relative flex cursor-pointer items-center gap-3 rounded-md border border-thread px-3 py-2 outline-offset-3 outline-saffron not-has-disabled:hover:bg-raised has-checked:border-ivory has-checked:bg-raised has-focus-visible:outline-2 has-disabled:cursor-not-allowed has-disabled:opacity-60 compact:gap-2 compact:px-2">
+      <input type="radio" name={group} checked={checked} onChange={onChoose} className="sr-only" />
+      {children}
+      <DoneIcon className="invisible size-5 shrink-0 group-has-checked:visible compact:absolute compact:top-1 compact:right-1 compact:size-4" />
+    </label>
   )
 }
