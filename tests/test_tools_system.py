@@ -150,15 +150,16 @@ def test_the_app_in_a_name_must_match(pc, monkeypatch):
 
 
 def test_arrange_window(pc, monkeypatch):
-    """Each choice sends the matching Windows code. RT's own window can never be hidden."""
+    """Each choice sends the matching Windows code. RT's own window is never changed."""
     for action in ("minimise", "maximise", "restore"):
         system.arrange_window("edge", action)
     changes = [call for call in pc.calls if call[0] == "ShowWindowAsync"]
     assert changes == [("ShowWindowAsync", 4, code) for code in (6, 3, 9)]
 
     monkeypatch.setattr(system, "is_rt", lambda window: True)
-    with pytest.raises(PermissionError, match="own window"):
-        system.arrange_window("edge", "minimise")
+    for action in ("minimise", "maximise", "restore"):
+        with pytest.raises(PermissionError, match="own window"):
+            system.arrange_window("edge", action)
     assert [call for call in pc.calls if call[0] == "ShowWindowAsync"] == changes
 
 

@@ -42,7 +42,7 @@ _SHUTDOWN = str(_SYSTEM32 / "shutdown.exe")
 _POWERSHELL = str(_SYSTEM32 / "WindowsPowerShell" / "v1.0" / "powershell.exe")
 
 POWER_DELAY = 30  # Seconds between approving a shutdown and it happening, so it can be cancelled.
-OUTPUT_LIMIT = 10_000  # Characters of command output given to the AI.
+OUTPUT_LIMIT = 10_000  # Characters of command output that are kept. The AI gets less: see rt/brain/loop.py.
 
 Name = Annotated[str, Field(min_length=1, max_length=100)]
 Percent = Annotated[int, Field(ge=0, le=100)]
@@ -233,9 +233,9 @@ def focus_window(name: Name) -> str:
 def arrange_window(name: Name, action: Literal["minimise", "maximise", "restore"]) -> str:
     """Minimise, maximise or restore an open window. Give the app's name or part of its title."""
     window = _matching_windows(name)[0][0]
-    if action == "minimise" and is_rt(window):
-        # A web page could ask for this, to hide what RT is doing or that it is listening.
-        raise PermissionError("RT does not hide its own window. Only the user can.")
+    if is_rt(window):
+        # A web page could ask for this, to hide what RT is doing or to cover the whole screen.
+        raise PermissionError("RT does not change its own window. Only the user can.")
     # "Async" means RT does not wait, so a frozen app cannot freeze RT too.
     _user32.ShowWindowAsync(window.handle, {"minimise": 6, "maximise": 3, "restore": 9}[action])
     return "Done."

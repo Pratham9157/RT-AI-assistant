@@ -170,8 +170,8 @@ function applyEvent(state: WindowState, event: Exclude<RtEvent, Level>, now: num
   switch (event.type) {
     case 'state': {
       const next = { ...state, rt: event.state }
-      // The core sends no final status for an action cut short by Stop. Idle means nothing is
-      // running, so such a card must not keep spinning.
+      // The core reports how each action ended, but that message can get lost while the window
+      // reconnects. Idle means nothing is running, so no card may keep spinning.
       if (event.state === 'idle') next.actions = endRunning(state.actions)
       // Always say when the microphone is on, because that matters for privacy.
       return event.state === 'listening' && state.rt !== 'listening' ? announce(next, 'Listening') : next

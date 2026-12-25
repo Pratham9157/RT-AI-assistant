@@ -40,6 +40,11 @@ class Screen:
         """Name the only screen."""
         return 1
 
+    def MonitorFromRect(self, area, which):  # noqa: N802
+        """Name the only screen if a place is on it."""
+        assert which == 0  # Otherwise Windows names the nearest screen, however far away.
+        return int(area._obj.left < 2880 and area._obj.top < 1800)
+
     def GetMonitorInfoW(self, monitor, info):  # noqa: N802
         """Describe the screen: 2,880 x 1,800 with a taskbar of 72 at the bottom."""
         free = info._obj.free
@@ -88,6 +93,14 @@ def test_a_maximised_window_is_maximised_again(pc):
     window.resize(True)  # The user dragged it bigger, and pressed the button again.
     window.resize(False)
     assert pc.maximised and pc.place == (100, 50, 1200, 900)
+
+
+def test_the_window_does_not_return_to_an_unplugged_screen(pc):
+    """The user could not see RT's questions there, or that it is listening."""
+    window, pc.place = OwnWindow(), (6000, 50, 1200, 900)
+    window.resize(True)
+    window.resize(False)
+    assert pc.place == (480, 264, FULL[0] * 1.5, FULL[1] * 1.5)
 
 
 def test_a_window_made_small_by_hand_becomes_full(pc):
@@ -153,12 +166,13 @@ def test_a_second_click_on_the_icon_shows_the_running_rt(monkeypatch, minimised)
     """An error would be no help, because the user only wants to see RT."""
     done = []
     windows = SimpleNamespace(
-        FindWindowW=lambda kind, title: 7 if title == "RT" else 0,
-        IsIconic=lambda window: minimised,
         ShowWindowAsync=lambda window, how: done.append((window.value, how)),
         SetForegroundWindow=lambda window: done.append(window.value) or 1,
     )
     monkeypatch.setattr(system, "_user32", windows)
+    # Other programs can have windows with the same title.
+    others = [Window(3, "RT", "explorer", False), Window(4, "RT notes", "python", False)]
+    monkeypatch.setattr(system, "_windows", lambda: [*others, Window(7, "RT", "pythonw", minimised)])
     monkeypatch.setattr(main, "is_first", lambda: False)
     monkeypatch.setattr(Path, "is_file", lambda self: True)  # The window may not be built here.
     monkeypatch.setattr(main, "Core", lambda *args: pytest.fail("A second RT started"))
@@ -169,5 +183,5 @@ def test_a_second_click_on_the_icon_shows_the_running_rt(monkeypatch, minimised)
 
 def test_a_second_rt_explains_itself_if_there_is_no_window(monkeypatch):
     """The first one may still be starting."""
-    monkeypatch.setattr(system, "_user32", SimpleNamespace(FindWindowW=lambda kind, title: 0))
+    monkeypatch.setattr(system, "_windows", lambda: [Window(3, "RT", "explorer", False)])
     assert not own_window.show_first()

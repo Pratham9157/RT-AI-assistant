@@ -496,3 +496,31 @@ window. The old attacks failed. It found these smaller gaps in the new design:
   Node version manager. It stopped at its first question and changed nothing.
 - **Not checked:** a really fresh PC, Windows 10, installing Python, WebView2 or the C++ files through
   winget, and everything on GitHub.
+
+## 28. The installer and the small window were attacked: 2026-12-25 23:40
+
+The security-reviewer found no way for a website or the AI to approve anything. It found these problems:
+
+| Problem | Fix | File |
+|---|---|---|
+| In the small window, "Yes" could lie exactly where "Stop" was, so a click meant to stop RT approved an action | "No" now fills the bottom, where the other buttons were, and "Yes" is above it | `ui/src/components/Approval.tsx` |
+| A second start could look for RT in hidden windows of Windows Explorer, which has hundreds called "RT" | Only visible windows of a Python program count | `rt/own_window.py` |
+| If a screen was unplugged, the full window could return to a place that no longer exists | It then goes to the middle of the present screen | `rt/own_window.py` |
+| Removing a test copy could delete the data of the real RT | Only the real one offers that | `install.ps1` |
+| A file named `powershell.exe` or `venv.py` in the current folder could run | Full paths, and Python ignores the folder | `install.cmd`, `install.ps1` |
+| The tool that packs RT had no exact version | It has one now | `pyproject.toml` |
+| On GitHub, npm packages ran in a job that may change the repository | Two jobs. The one with that right runs no project code | `.github/workflows/release.yml` |
+| The AI could still maximise RT's own window | Refused, like minimising | `rt/tools/system.py` |
+
+- **Accepted:** pip still fetches a few small packing tools in their newest version while RT is installed.
+  In a question, "Yes" can still cover less critical things, such as a control in Settings.
+- **Checked:** the reviewer's experiments were repeated after the fixes. The window came back on a real
+  screen, and the planted files did not run.
+- **The first problem was bigger than reported.** The ui-engineer measured the old layout with 700 real
+  clicks on the place of "Stop", in 14 window sizes: 280 of them approved the action. After the fix, none
+  did, and "Yes" overlapped no other button in 532 window sizes. "Yes" had also covered "Send" in every
+  size. The half second in which clicks do not count now starts again when the buttons move.
+- **Order of the commits:** the fixes in `install.cmd`, `install.ps1`, `pyproject.toml` and `release.yml`
+  are already part of the commit for entry 27, because those files were new then.
+- **Not checked:** the project has no browser tests, so its own tests would not notice a later layout
+  that moves "Yes" back. Whoever changes `Approval.tsx` has to measure it again.

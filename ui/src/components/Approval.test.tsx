@@ -59,7 +59,8 @@ afterEach(() => {
   act(() => root.unmount())
   vi.useRealTimers()
   vi.unstubAllGlobals()
-  vi.clearAllMocks()
+  vi.restoreAllMocks()
+  onAnswer.mockClear()
 })
 
 test('the exact action and arguments are shown as text, with hidden characters marked', () => {
@@ -74,9 +75,10 @@ test('the exact action and arguments are shown as text, with hidden characters m
   expect(document.querySelector('#ask-reason')!.textContent).toContain('RT always asks')
 })
 
-test('"No" has the focus', () => {
+test('"No" has the focus, and "Yes" comes before it, as on the screen', () => {
   ask()
   expect(document.activeElement).toBe(button('No'))
+  expect(button('No').compareDocumentPosition(button('Yes, do it'))).toBe(Node.DOCUMENT_POSITION_PRECEDING)
 })
 
 test('clicks in the first half second do nothing, for yes and for no', () => {
@@ -108,6 +110,26 @@ test('the next question starts with its own half second', () => {
   click('Yes, do it')
   expect(onAnswer).not.toHaveBeenCalled()
   expect(document.activeElement).toBe(button('No'))
+})
+
+test('when the buttons move, clicks do nothing until they have been still for half a second', () => {
+  // jsdom has no layout, so the place of the buttons is made up here.
+  let y = 0
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, y, 300, 88))
+  ask()
+  pass(1000)
+  /** Dragging the edge of the window moves the buttons again and again. */
+  for (y = 1; y < 100; y += 10) {
+    pass(100)
+    click('Yes, do it')
+    click('No')
+  }
+  pass(GUARD - 150)
+  click('Yes, do it')
+  expect(onAnswer).not.toHaveBeenCalled()
+  pass(200)
+  click('Yes, do it')
+  expect(onAnswer.mock.calls).toEqual([['q1', true]])
 })
 
 test('Escape means no, at any time, and only once', () => {

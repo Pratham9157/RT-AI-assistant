@@ -3,7 +3,10 @@
  *
  * - The exact action and every argument are shown as plain text, with invisible characters marked.
  * - "No" has the focus, so pressing Enter by accident never approves anything.
- * - Clicks are ignored for the first half second, in case the question appears under the pointer.
+ * - "Yes" is never where Stop, the microphone or Send was. In a small window the question covers
+ *   them, and someone who aims for Stop must not say yes. "No" fills the bottom, "Yes" is above it.
+ * - Clicks are ignored for half a second when the question appears or its buttons move, because the
+ *   user may have aimed at something else.
  * - Escape means no. Silence means no.
  *
  * The core makes the final decision. This window only reports what the user chose.
@@ -14,7 +17,7 @@ import { AlertIcon } from '../icons'
 import type { Question } from '../state'
 import { reveal } from '../text'
 
-/** How long clicks are ignored after the question becomes visible, in milliseconds. */
+/** How long clicks are ignored after the buttons appear or move, in milliseconds. */
 export const GUARD = 500
 
 /** Why RT is asking, in plain words. */
@@ -36,7 +39,9 @@ interface ApprovalProps {
 export function Approval({ question, others, listening, demo, onAnswer }: ApprovalProps) {
   const dialog = useRef<HTMLDialogElement>(null)
   const no = useRef<HTMLButtonElement>(null)
-  const visibleSince = useRef(Infinity) // Infinity means "not on screen yet", so no click counts.
+  const buttons = useRef<HTMLDivElement>(null)
+  const stillSince = useRef(Infinity) // Infinity means "not on screen here yet", so no click counts.
+  const [still, setStill] = useState(false) // The same for the eye: the buttons are faint at first.
   const answered = useRef(false)
   const secondsLeft = useSecondsLeft(question.deadline)
   const expired = secondsLeft <= 0
@@ -46,17 +51,28 @@ export function Approval({ question, others, listening, demo, onAnswer }: Approv
     const element = dialog.current!
     element.showModal()
     no.current!.focus()
-    // Start the half second only when the question has really been drawn. A hidden window draws
-    // nothing, so a click made while bringing it back cannot count either.
-    let second = 0
-    const first = requestAnimationFrame(() => {
-      second = requestAnimationFrame(() => (visibleSince.current = performance.now()))
+    return () => element.close() // Gives the focus back to where it was.
+  }, [])
+
+  // Start the half second only when the buttons have really been drawn, and again each time they
+  // move, for example because the window was resized. A hidden window draws nothing, so a click made
+  // while bringing it back cannot count either.
+  useLayoutEffect(() => {
+    let before = ''
+    let frame = requestAnimationFrame(function look() {
+      const { x, y, width, height } = buttons.current!.getBoundingClientRect()
+      const place = [x, y, width, height].join()
+      if (place !== before) {
+        stillSince.current = Infinity // The new place is drawn only after this function.
+        setStill(false)
+      } else if (stillSince.current === Infinity) {
+        stillSince.current = performance.now()
+        setStill(true)
+      }
+      before = place
+      frame = requestAnimationFrame(look)
     })
-    return () => {
-      cancelAnimationFrame(first)
-      cancelAnimationFrame(second)
-      element.close() // Gives the focus back to where it was.
-    }
+    return () => cancelAnimationFrame(frame)
   }, [])
 
   /** Report the answer once. */
@@ -69,13 +85,14 @@ export function Approval({ question, others, listening, demo, onAnswer }: Approv
   /** Handle a click on Yes or No, unless it came too early or too late. */
   function click(event: MouseEvent, approved: boolean): void {
     // timeStamp is when the user clicked. The current time could be later if the PC is busy.
-    if (event.timeStamp - visibleSince.current < GUARD) return
+    if (event.timeStamp - stillSince.current < GUARD) return
     // Checked again here because the shown seconds can be a moment behind.
     if (approved && performance.now() >= question.deadline) return
     answer(approved)
   }
 
   const args = Object.entries(question.args)
+  const ready = still ? 'arming' : 'opacity-25' // Shows that clicks do not count yet.
   return (
     <dialog
       ref={dialog}
@@ -97,7 +114,7 @@ export function Approval({ question, others, listening, demo, onAnswer }: Approv
       {/* The orb moves here and becomes a question mark. In a low window it gives up its place,
           because seeing the exact values matters more. */}
       <div data-orb-slot aria-hidden className="h-52 min-h-24 shrink compact:hidden [@media(max-height:639px)]:hidden" />
-      <div className="flex min-h-0 flex-col gap-4 rounded-lg border border-thread bg-raised p-6 compact:h-full compact:gap-2 compact:rounded-none compact:border-0 compact:p-3">
+      <div className="flex min-h-0 flex-col gap-4 rounded-lg border border-thread bg-raised p-6 compact:h-full compact:justify-end compact:gap-2 compact:rounded-none compact:border-0 compact:p-3">
         <div>
           <h2 id="ask-title" className="flex items-center gap-2 text-2xl leading-tight font-semibold compact:text-lg">
             <AlertIcon className="size-6 shrink-0 text-saffron compact:size-5" />
@@ -120,23 +137,25 @@ export function Approval({ question, others, listening, demo, onAnswer }: Approv
           </p>
         </ScrollToSee>
 
-        <TimeLeft secondsLeft={secondsLeft} total={question.expires_in} />
-        <div className="arming grid grid-cols-2 gap-3 compact:gap-2">
-          <button
-            ref={no}
-            type="button"
-            onClick={(event) => click(event, false)}
-            className="min-h-12 rounded-md bg-ivory px-4 text-lg font-semibold text-dye hover:bg-white compact:min-h-10 compact:text-base"
-          >
-            No
-          </button>
+        {/* In a small window this stays at the bottom, so "No" is exactly where Stop was. "Yes" is on
+            the left, far from Stop and from the button that closes a message. */}
+        <div ref={buttons} className="grid shrink-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-3 compact:mt-auto compact:gap-2">
           <button
             type="button"
             disabled={expired}
             onClick={(event) => click(event, true)}
-            className="min-h-12 rounded-md border border-saffron px-4 text-lg font-semibold text-saffron hover:bg-saffron/15 disabled:border-thread disabled:text-mist compact:min-h-10 compact:text-base"
+            className={`${ready} min-h-12 rounded-md border border-saffron px-6 text-lg font-semibold text-saffron hover:bg-saffron/15 disabled:border-thread disabled:text-mist compact:min-h-10 compact:px-4 compact:text-base`}
           >
             Yes, do it
+          </button>
+          <TimeLeft secondsLeft={secondsLeft} total={question.expires_in} />
+          <button
+            ref={no}
+            type="button"
+            onClick={(event) => click(event, false)}
+            className={`${ready} col-span-2 min-h-12 rounded-md bg-ivory px-4 text-lg font-semibold text-dye hover:bg-white compact:min-h-10 compact:text-base`}
+          >
+            No
           </button>
         </div>
       </div>

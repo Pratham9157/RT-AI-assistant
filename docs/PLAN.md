@@ -99,6 +99,8 @@ explicitly settle personal use of this kind, so check the current terms at
 1. **Every action goes through `safety.py`.** Tools cannot be called any other way.
 2. **Risky actions always ask**: deleting, overwriting, sending, running commands,
    installing, closing unsaved work, shutting down. No answer in 60 seconds means no.
+   "Yes" is never where Stop, the microphone or Send was, and clicks count only after the
+   buttons have been still for half a second.
 3. **Yes and no are matched against a fixed word list** in three languages. The AI
    never decides whether the user agreed. A spoken yes must be a full phrase, such as
    "yes, do it" or "હા, કરી દો". A single "yes" or "okay" is not enough, but any "no" is.

@@ -82,17 +82,23 @@ class OwnWindow:
         self._place(handle, ON_TOP, place, KEEP_CURSOR)
 
     def _make_full(self, handle: wintypes.HWND) -> None:
-        """Go back to the earlier place, or to the middle if the user made the window small by hand."""
-        if self._small and self._full:
-            place, maximised = self._full
-        else:
+        """Go back to the earlier place. Without one, for example after resizing by hand, use the middle."""
+        place, maximised = self._full if self._small and self._full else (None, False)
+        if not place or not self._is_visible(place):
             free, (width, height) = self._screen(handle, *FULL)
             width, height = min(width, free.right - free.left), min(height, free.bottom - free.top)
             x, y = (free.left + free.right - width) // 2, (free.top + free.bottom - height) // 2
-            place, maximised = (x, y, width, height), False
+            place = (x, y, width, height)
         self._place(handle, NOT_ON_TOP, place, KEEP_CURSOR)
         if maximised:
             system._user32.ShowWindow(handle, MAXIMISE)
+
+    @staticmethod
+    def _is_visible(place: tuple[int, int, int, int]) -> bool:
+        """Say whether a place is on a screen. The user may have unplugged the one it was on."""
+        x, y, width, height = place
+        area = wintypes.RECT(x, y, x + width, y + height)
+        return bool(system._user32.MonitorFromRect(ctypes.byref(area), 0))  # 0: do not take the nearest.
 
     @staticmethod
     def _screen(handle: wintypes.HWND, *lengths: int) -> tuple[wintypes.RECT, list[int]]:
@@ -114,10 +120,12 @@ def show_first() -> bool:
 
     This is for a second click on RT's icon. Windows lets a program that was just clicked do this.
     """
-    window = wintypes.HWND(system._user32.FindWindowW(None, TITLE))
-    if not window:
+    # Not by title alone: Windows Explorer has hundreds of hidden windows that are also called "RT".
+    running = [each for each in system._windows() if each.title == TITLE and each.app.startswith("python")]
+    if not running:
         return False
-    if system._user32.IsIconic(window):
+    window = wintypes.HWND(running[0].handle)
+    if running[0].minimised:
         system._user32.ShowWindowAsync(window, RESTORE)
     return bool(system._user32.SetForegroundWindow(window))
 
