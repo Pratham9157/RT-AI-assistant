@@ -1,6 +1,7 @@
 """Tests for the Claude Code adapter. A small Python script stands in for the real program."""
 
 import asyncio
+import base64
 import contextlib
 import json
 import sys
@@ -164,3 +165,40 @@ print("damaged" if tries != 2 else json.dumps({{"is_error": False, "structured_o
     with pytest.raises(ProviderFailed, match="could not use"):
         asyncio.run(claude.ask("", QUESTION, []))
     assert count.read_text() == "4"
+
+
+def test_a_picture_goes_in_without_giving_tools(stand_in, tmp_path):
+    """Claude Code gets the picture through stdin, so it needs no tool to open a file."""
+    claude = stand_in(
+        f"""
+seen = {{"args": sys.argv[1:], "stdin": sys.stdin.buffer.read().decode(), "files": os.listdir()}}
+open({str(tmp_path / "seen.json")!r}, "w", encoding="utf-8").write(json.dumps(seen))
+print(json.dumps({{"type": "system", "subtype": "init"}}))
+print(json.dumps({{"type": "result", "is_error": False, "result": " A cat. "}}))
+print(json.dumps({{"type": "system", "subtype": "later"}}))
+"""
+    )
+    assert asyncio.run(claude.look("Be eyes.", "What is this?", b"\x89PNG picture")) == "A cat."
+    seen = json.loads((tmp_path / "seen.json").read_text(encoding="utf-8"))
+    image, text = json.loads(seen["stdin"])["message"]["content"]
+    assert image["source"]["media_type"] == "image/png"
+    assert base64.b64decode(image["source"]["data"]) == b"\x89PNG picture"
+    assert text["text"] == "What is this?" and "What is this?" not in " ".join(seen["args"])
+    assert seen["args"][seen["args"].index("--tools") + 1] == "" and seen["files"] == []
+
+
+@pytest.mark.parametrize(
+    ("result", "reason"),
+    [
+        ({"type": "result", "is_error": True, "api_error_status": 429, "result": "private"}, "usage limit"),
+        ({"type": "result", "is_error": False, "result": " "}, "empty"),
+        ({"type": "result", "is_error": False}, "could not use"),
+        ({"type": "system"}, "could not use"),
+        ("damaged", "could not use"),
+    ],
+)
+def test_a_bad_answer_about_a_picture_moves_on(stand_in, result, reason):
+    """Every unusable answer becomes a ProviderFailed, so the next AI that can see is asked."""
+    with pytest.raises(ProviderFailed, match=reason) as failure:
+        asyncio.run(stand_in(f"print({json.dumps(result)!r})").look("", "What is this?", b""))
+    assert "private" not in str(failure.value)

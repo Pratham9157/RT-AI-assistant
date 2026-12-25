@@ -1,10 +1,20 @@
 """Tests for starting RT."""
 
+import asyncio
+import json
 import subprocess
 import sys
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
+import websockets
+
 from rt import __main__ as main
+from rt.brain.loop import Brain
+from rt.brain.provider import Call, Reply
+from rt.config import Settings
+from rt.notebook import Notebook
+from rt.tools import screen
 
 TRY = "from rt.__main__ import is_first; print(is_first(), flush=True); input()"
 
@@ -37,3 +47,73 @@ def test_a_copy_running_as_administrator_counts(monkeypatch):
     monkeypatch.setattr(main.ctypes, "WinDLL", lambda *args, **options: windows)
     monkeypatch.setattr(main.ctypes, "get_last_error", lambda: 5)
     assert not main.is_first()
+
+
+class PretendAI:
+    """Keeps a note when asked to, looks at a picture, and otherwise repeats what it was shown."""
+
+    async def ready(self):
+        """Say that it can be used."""
+        return True
+
+    async def ask(self, system, messages, tools):
+        """Answer like an AI service."""
+        if messages[-1]["role"] == "tool":
+            return Reply("I will remember that.", [])
+        if messages[-1]["content"].endswith("remember where I park"):
+            return Reply("", [Call("remember", {"text": "I park on level 3"})])
+        return Reply(messages[-1]["content"], [])
+
+    async def look(self, system, question, picture):
+        """Answer a question about a picture."""
+        return f"{question} {picture.decode()}"
+
+
+def test_all_parts_are_connected(monkeypatch, tmp_path):
+    """Starts the real core and talks to it like the window: a note is kept and used, a reminder rings."""
+    settings, log = Settings(provider_order=["gemini"]), []
+    notebook = Notebook(tmp_path / "notebook.json")
+    notebook.remind("Call Meera", datetime.now() + timedelta(hours=1))
+    monkeypatch.setattr(main, "load_settings", lambda: settings)
+    monkeypatch.setattr(main, "Notebook", lambda: notebook)
+    monkeypatch.setattr(main, "starts_with_windows", lambda: True)
+    monkeypatch.setattr(
+        main, "Brain", lambda *args, **more: Brain(*args, **more, ais={"gemini": PretendAI()})
+    )
+    monkeypatch.setattr("rt.voice.wake.recorded_words", list)  # Not the ones of whoever runs this test.
+    monkeypatch.setattr(main.Core, "show_window", lambda self: log.append("window"))
+    monkeypatch.setattr(main.Core, "chime", lambda self: log.append("chime"))
+
+    async def talk(core):
+        """Act as the window."""
+        address = core.url.split("/#")[0]
+        async with websockets.connect(address.replace("http", "ws") + "/ws", origin=address) as window:
+
+            async def until(kind, wanted):
+                """Read what RT sends until the right message comes."""
+                async with asyncio.timeout(5):
+                    while True:
+                        event = json.loads(await window.recv())
+                        if event["type"] == kind and wanted(event):
+                            return event
+
+            await window.send(json.dumps({"type": "hello", "token": core.url.split("token=")[1]}))
+            await until("notebook", lambda e: e["reminders"][0]["text"] == "Call Meera")
+            await window.send(json.dumps({"type": "text", "text": "Please remember where I park"}))
+            await until("notebook", lambda e: [note["text"] for note in e["notes"]] == ["I park on level 3"])
+            await until("message", lambda e: e["text"] == "I will remember that.")
+            await window.send(json.dumps({"type": "text", "text": "Where is my car?"}))
+            await until("message", lambda e: e["role"] == "rt" and "I park on level 3" in e["text"])
+            notebook._now = lambda: datetime.now() + timedelta(hours=2)
+            await until("notebook", lambda e: e["reminders"][0]["rang"])
+            await until("state", lambda e: e["state"] == "speaking")
+
+    core = main.Core(text_only=True)
+    core.start()
+    try:
+        asyncio.run(talk(core))
+        assert log == ["window", "chime"]
+        assert screen.settings is settings and settings.start_with_windows
+        assert asyncio.run(screen.look(b"cat", "What is it?")) == "What is it? cat"
+    finally:
+        core.stop()

@@ -7,7 +7,7 @@ deciding how risky it is.
 import pytest
 from pydantic import ValidationError
 
-from rt.tools import files, screen, system, web
+from rt.tools import files, memory, screen, system, web
 from rt.tools.registry import TOOLS
 
 # name -> (risk, whether the result may contain text written by someone else)
@@ -48,12 +48,19 @@ AGREED = {
     "type_text": ("risky", True),
     "type_and_enter": ("risky", True),
     "click": ("risky", True),
+    "look_at_window": ("changes", True),
+    "remember": ("changes", False),
+    "forget": ("changes", False),
+    "set_reminder": ("changes", False),
+    "list_reminders": ("safe", False),
+    "remove_reminder": ("changes", False),
+    "reminder_done": ("changes", False),
 }
 
 
 def test_every_action_has_the_agreed_risk():
     """The table above and the code must match exactly."""
-    modules = {module.__name__ for module in (files, screen, system, web)}
+    modules = {module.__name__ for module in (files, memory, screen, system, web)}
     ours = {n: (t.risk.value, t.untrusted_output) for n, t in TOOLS.items() if t.run.__module__ in modules}
     assert ours == AGREED
 
@@ -75,6 +82,20 @@ def test_every_action_has_the_agreed_risk():
         ("run_command", {"command": "x", "timeout_seconds": 9999}),
         ("find_files", {"kind": "secrets"}),
         ("open_file", {"path": ""}),
+        ("remember", {"text": " "}),
+        ("remember", {"text": "x" * 201}),
+        ("forget", {"text": ""}),
+        ("set_reminder", {"text": "x", "in_minutes": -5}),
+        ("set_reminder", {"text": "x", "in_minutes": 10_000_000}),
+        ("set_reminder", {"text": "x", "in_minutes": 1.5}),
+        ("set_reminder", {"text": "x", "in_minutes": 5, "repeat": "hourly"}),
+        ("set_reminder", {"text": "x", "in_minutes": 5, "rang": True}),
+        ("remove_reminder", {}),
+        ("reminder_done", {"text": "x" * 301}),
+        ("look_at_window", {"name": "paint"}),
+        ("look_at_window", {"question": ""}),
+        ("look_at_window", {"question": "x" * 501}),
+        ("look_at_window", {"question": "x", "target": "7"}),
     ],
 )
 def test_odd_arguments_are_refused(name, args):

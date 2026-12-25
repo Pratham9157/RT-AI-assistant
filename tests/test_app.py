@@ -1,12 +1,28 @@
 """Tests for how RT's parts work together, using simple stand-ins for each part."""
 
 import asyncio
+from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytest
 
-from rt.app import ASK, ASK_AGAIN, LOOK_AT_SCREEN, App, describe_aloud
+from rt.app import ASK, ASK_AGAIN, LOOK_AT_SCREEN, REMIND_LOCKED, App, describe_aloud
 from rt.config import Settings
-from rt.events import Answer, Approval, Error, Listen, ResizeWindow, SendText, StateChanged, Stop
+from rt.events import (
+    Answer,
+    Approval,
+    Error,
+    ForgetNote,
+    Listen,
+    NotebookShown,
+    RemoveReminder,
+    ResizeWindow,
+    SendText,
+    SnoozeReminder,
+    StateChanged,
+    Stop,
+)
+from rt.notebook import Notebook
 from rt.safety import Turn
 from rt.tools import registry
 from rt.tools.registry import Risk, tool
@@ -43,6 +59,10 @@ class Parts:
     def cancel_power(self):
         """Act as Windows cancelling a shutdown."""
         self.cancelled += 1
+
+    def chime(self):
+        """Act as the sound of a reminder."""
+        self.log.append("chime")
 
     async def handle(self, text):
         """Act as the brain. One chosen request leads to a risky action, and "slow" never finishes."""
@@ -86,6 +106,19 @@ class Voice:
 DELETE = ("delete_file", {"path": "C:\\Users\\me\\Documents\\notes.txt"})
 
 
+class Memory(Notebook):
+    """A notebook that never touches the disk."""
+
+    def __init__(self):
+        """Start empty."""
+        super().__init__(Path("does not exist"))
+
+    def _save(self, **changed):
+        """Keep the change without writing a file."""
+        self._contents = self._contents.model_copy(update=changed)
+        self.on_change()
+
+
 def play(steps, reply="done", act_on="delete", action=DELETE, tainted=False, **settings):
     """Build RT from stand-ins, run the steps, and return what happened."""
 
@@ -94,7 +127,8 @@ def play(steps, reply="done", act_on="delete", action=DELETE, tainted=False, **s
         parts = Parts(reply)
         parts.act_on, parts.action, parts.tainted = act_on, action, tainted
         parts.loop = asyncio.get_running_loop()
-        app = parts.app = App(parts, Settings(**settings), parts)
+        parts.book = Memory()
+        app = parts.app = App(parts, Settings(**settings), parts, parts.book)
         app.connect(parts, Voice(parts), parts)
         app.start()
         await steps(app, parts)
@@ -670,3 +704,186 @@ def test_replies_can_stay_on_the_screen():
         await app.on_text("hi")
 
     assert play(steps, voice_replies=False).log == ["handle hi"]
+
+
+# ---------- Reminders ----------
+
+
+async def ring(app, parts, *texts, late=False):
+    """Let some reminders ring now, and stop the clock after a moment."""
+    for text in texts:
+        parts.book.remind(text, datetime.now() + timedelta(hours=1))
+    ago = timedelta(minutes=30 if late else 0)
+    due = [each.model_copy(update={"at": datetime.now() - ago}) for each in parts.book.reminders]
+    parts.book._save(reminders=due)
+    clock = asyncio.create_task(app.keep_time())
+    await asyncio.sleep(0.05)
+    clock.cancel()
+
+
+def said(parts):
+    """Everything RT said, in order."""
+    return [entry.removeprefix("say ") for entry in parts.log if entry.startswith("say ")]
+
+
+def test_a_reminder_rings():
+    """The window comes forward and knows it, and RT makes a sound and says it in its language."""
+
+    async def steps(app, parts):
+        await ring(app, parts, "મીરાને ફોન કરો")
+
+    parts = play(steps)
+    assert parts.shown == 1
+    assert parts.log == ["chime", "say યાદ અપાવું છું: મીરાને ફોન કરો"]
+    shown = [event for event in parts.events if isinstance(event, NotebookShown)]
+    assert shown[-1].reminders[0].rang
+    assert parts.events[-1] == StateChanged(state="idle")
+
+
+def test_a_missed_reminder_says_so():
+    """RT was closed at the chosen time, so "now" would be wrong."""
+
+    async def steps(app, parts):
+        await ring(app, parts, "Call Meera", late=True)
+
+    assert said(play(steps)) == ["You missed this reminder: Call Meera"]
+
+
+def test_a_locked_pc_keeps_the_reminder_private():
+    """Two reminders ring, and RT says once that there is something."""
+
+    async def steps(app, parts):
+        parts.locked = True
+        await ring(app, parts, "Buy the ring for Asha", "Call the doctor")
+
+    assert said(play(steps)) == [REMIND_LOCKED["en"]]
+
+
+def test_without_spoken_replies_a_reminder_only_makes_a_sound():
+    """The user chose that RT does not speak."""
+
+    async def steps(app, parts):
+        await ring(app, parts, "Call Meera")
+
+    assert play(steps, voice_replies=False).log == ["chime"]
+
+
+def test_a_long_list_is_only_shown():
+    """RT says the first three."""
+
+    async def steps(app, parts):
+        await ring(app, parts, *"ABCDE")
+
+    assert said(play(steps)) == ["Reminder: A", "Reminder: B", "Reminder: C"]
+
+
+def test_a_reminder_waits_for_the_request():
+    """RT finishes its work first. What the user puts away meanwhile is not said."""
+
+    async def steps(app, parts):
+        await app.on_message(SendText(type="text", text="slow"))
+        await asyncio.sleep(0)
+        await ring(app, parts, "A", "B")
+        assert parts.log == ["handle slow", "chime"]
+        await app.on_message(RemoveReminder(type="remove_reminder", id=parts.book.reminders[0].id))
+        app._request.cancel()
+        await asyncio.wait_for(app._reminding, 2)
+
+    assert said(play(steps)) == ["Reminder: B"]
+
+
+def test_a_reminder_does_not_talk_over_the_user():
+    """While the microphone listens to a request, RT is silent."""
+
+    async def steps(app, parts):
+        await app.listen()
+        await ring(app, parts, "A")
+        assert said(parts) == []
+        await app.on_speech("")
+        await asyncio.wait_for(app._reminding, 2)
+
+    assert said(play(steps)) == ["Reminder: A"]
+
+
+def test_a_request_goes_before_the_next_reminder():
+    """A new request makes RT silent. It must not wait until every reminder was said."""
+
+    async def steps(app, parts):
+        silent = asyncio.Event()
+
+        async def say(text):
+            """Speak until stopped, but only the first time."""
+            parts.log.append(f"say {text}")
+            if len(said(parts)) == 1:
+                await silent.wait()
+
+        app._speaker.say, app._speaker.stop = say, silent.set
+        await ring(app, parts, "A", "B")
+        await app.on_message(SendText(type="text", text="hello"))
+        await asyncio.wait_for(app._reminding, 2)
+
+    assert play(steps, reply="hi").log == [
+        "chime",
+        "say Reminder: A",
+        "handle hello",
+        "say hi",
+        "say Reminder: B",
+    ]
+
+
+@pytest.mark.parametrize("how", ["done", "later", "stop"])
+def test_a_reminder_can_be_silenced(how):
+    """Putting it away, asking for it later, and Stop all cut it off. Stop keeps it in the window."""
+
+    async def steps(app, parts):
+        silent = asyncio.Event()
+
+        async def say(text):
+            """Speak until stopped."""
+            await silent.wait()
+
+        app._speaker.say, app._speaker.stop = say, silent.set
+        await ring(app, parts, "A")
+        reminder = parts.book.reminders[0].id
+        message = {
+            "done": RemoveReminder(type="remove_reminder", id=reminder),
+            "later": SnoozeReminder(type="snooze_reminder", id=reminder),
+            "stop": Stop(type="stop"),
+        }[how]
+        await app.on_message(message)
+        await asyncio.wait_for(app._reminding, 2)
+
+    left = play(steps).book.reminders
+    assert [each.rang for each in left] == {"done": [], "later": [False], "stop": [True]}[how]
+
+
+def test_the_window_hears_about_notes():
+    """Actions change the notebook in other threads, and the window always shows the present state."""
+
+    async def steps(app, parts):
+        clock = asyncio.create_task(app.keep_time())
+        await asyncio.sleep(0.05)
+        note = await asyncio.to_thread(parts.book.remember, "I park on level 3")
+        await asyncio.sleep(0.05)
+        await app.on_message(ForgetNote(type="forget_note", id=note.id))
+        await asyncio.sleep(0.05)
+        clock.cancel()
+
+    shown = [event for event in play(steps).events if isinstance(event, NotebookShown)]
+    assert [[note.text for note in event.notes] for event in shown] == [[], ["I park on level 3"], []]
+
+
+def test_one_problem_does_not_silence_later_reminders(monkeypatch):
+    """The user hears about the problem, and the clock goes on."""
+    monkeypatch.setattr("rt.app.AFTER_PROBLEM", 0)
+    monkeypatch.setattr("rt.app.TICK", 0.01)
+
+    async def steps(app, parts):
+        ring_now, broken = parts.book.ring, [True]
+        parts.book.ring = lambda: 1 / 0 if broken and broken.pop() else ring_now()
+        await ring(app, parts, "A")
+
+    parts = play(steps)
+    problems = [event for event in parts.events if isinstance(event, Error)]
+    assert problems == [Error(text="A reminder could not ring (ZeroDivisionError).")]
+    assert said(parts) == ["Reminder: A"]

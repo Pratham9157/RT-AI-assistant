@@ -1,4 +1,4 @@
-"""Screen actions: reading what a window shows, clicking its buttons, typing and scrolling.
+"""Screen actions: reading what a window shows, clicking its buttons, typing, scrolling and looking.
 
 How it works: Windows keeps a list of every button, text box and word in each window, made for
 screen readers. RT uses the same list. It finds buttons by their name instead of guessing a place
@@ -11,12 +11,15 @@ Safety, on top of the safety gate:
   shows the real window, app and website. After the yes, RT uses that same thing or nothing.
 - Enter can send a message or run a command, so RT presses it only if the box then holds exactly
   the approved text.
+- A picture can show more than the user thinks of. RT takes one only if the user allowed it in Settings,
+  of one window, and not while a password box is visible in it.
 """
 
+import asyncio
 import ctypes
 import re
 import time
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from ctypes import wintypes
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
@@ -26,14 +29,20 @@ import comtypes
 import comtypes.client
 from pydantic import AfterValidator, Field
 
+from rt.config import Settings
 from rt.tools import system
-from rt.tools.registry import Risk, tool
+from rt.tools.registry import Risk, one_line, tool
 
 MAX_CONTROLS = 200  # More would cost a lot of AI quota. The user can scroll to see the rest.
 MAX_LETTERS = 8_000
 MAX_LABEL = 80
 MAX_SHOWN = 500  # Letters of a button's name in the question.
 SLOW_APP = 5_000  # Milliseconds to wait for an app that does not answer.
+
+# Both are set when RT starts. `look` sends a picture and a question to an AI that can see, and returns
+# its answer. The settings are shared, so a change in the window counts at once.
+look: Callable[[bytes, str], Awaitable[str]] | None = None
+settings: Settings | None = None
 
 # Windows' numbers for the kinds of things RT can read or use.
 KINDS = {
@@ -70,15 +79,7 @@ ControlName = Annotated[
 ]
 
 
-def _one_line(text: str) -> str:
-    """Refuse line breaks, tabs and other characters that would act like a key press."""
-    # Hindi and Gujarati spelling needs two invisible letters that Python calls unprintable.
-    if not text.replace("\u200c", "").replace("\u200d", "").isprintable():
-        raise ValueError("Only one line of ordinary text can be typed.")
-    return text
-
-
-OneLine = Annotated[str, Field(min_length=1, max_length=2_000), AfterValidator(_one_line)]
+OneLine = Annotated[str, Field(min_length=1, max_length=2_000), AfterValidator(one_line)]
 
 
 # ---------- Reading a window ----------
@@ -610,3 +611,58 @@ def scroll(window: WindowName, to: Literal["up", "down", "top", "bottom"]) -> st
         page = names.ScrollAmount_LargeDecrement if to == "up" else names.ScrollAmount_LargeIncrement
         pattern.Scroll(names.ScrollAmount_NoAmount, page)
     return "Done."
+
+
+# ---------- Looking at a picture ----------
+
+
+@dataclass(frozen=True)
+class Subject:
+    """The one window that RT takes a picture of. It is found before the user is asked."""
+
+    window: system.Window
+
+    @property
+    def shown(self) -> dict[str, str]:
+        """What the question shows. The real title replaces the name that the AI wrote."""
+        return {"name": _tidy(self.window.title), "app": self.window.app}
+
+
+def _aim_to_look(name: str, **_: Any) -> Subject:
+    """Find the window for the picture, before the user is asked."""
+    if look is None or settings is None:
+        raise RuntimeError("RT is not ready yet. Try again in a moment.")
+    if not settings.pictures_enabled:
+        raise PermissionError("Pictures are turned off. Tell the user that Settings can turn them on.")
+    return Subject(_find_window(name))
+
+
+def _take_picture(before: system.Window) -> bytes:
+    """Take the picture, unless the window changed since the question or something private is visible."""
+    try:
+        items = _items(_look(before))
+    except comtypes.COMError as error:
+        # Taking a picture of a frozen app would also wait until it works again.
+        raise RuntimeError("That window is gone or does not answer, so RT did not look at it.") from error
+    # Usually only dots are visible there, but many apps can also show the password itself.
+    if any(item.kind == "text box" and _is_password(item.seen) for item in items):
+        raise PermissionError("That window shows a password box, so RT does not take a picture of it.")
+
+    # Checked last, because reading the window can take seconds.
+    now = next((w for w in system._windows() if w.handle == before.handle), None)
+    if not now or now.minimised or (now.app, _lasting(now.title)) != (before.app, _lasting(before.title)):
+        raise RuntimeError("The window changed or closed, so RT did not look at it. Try again.")
+    return system.window_picture(now)
+
+
+@tool(Risk.CHANGES, untrusted_output=True, aim=_aim_to_look)
+async def look_at_window(
+    question: Annotated[str, Field(min_length=1, max_length=500, description="What to find out")],
+    target: Subject,
+    name: Annotated[str, Field(max_length=400, description="App name. Empty means the one used last")] = "",
+) -> str:
+    """Ask an AI that sees a picture of one window. Only for what read_screen cannot tell, such as photos, \
+charts or games. Never click a place that was only seen in a picture."""
+    picture = await asyncio.to_thread(_take_picture, target.window)  # A thread, because this takes a while.
+    window = target.window
+    return f"Window: {_tidy(window.title)} [{window.app}]\n{await look(picture, question)}"

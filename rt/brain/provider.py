@@ -51,13 +51,21 @@ class ProviderFailed(Exception):
 
 
 class AI(Protocol):
-    """The two things the agent loop needs from a provider."""
+    """What the agent loop needs from a provider."""
 
     async def ready(self) -> bool:
         """Say whether the user has set this provider up."""
 
     async def ask(self, system: str, messages: list[dict[str, Any]], tools: list[Tool]) -> Reply:
         """Continue the conversation, or raise ProviderFailed."""
+
+    async def look(self, system: str, question: str, picture: bytes) -> str:
+        """Answer one question about a PNG or JPEG picture, or raise ProviderFailed."""
+
+
+def picture_type(picture: bytes) -> str:
+    """Tell a PNG from a JPEG by its first bytes, because AI services want to know which it is."""
+    return "image/png" if picture.startswith(b"\x89PNG") else "image/jpeg"
 
 
 def explain_status(status: int) -> str:

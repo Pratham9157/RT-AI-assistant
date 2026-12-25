@@ -6,12 +6,14 @@ and connects to it, and closing the window shuts everything down, including the 
 
 import argparse
 import asyncio
+import contextlib
 import ctypes
 import secrets
 import socket
 import sys
 import threading
 import traceback
+import winsound
 from pathlib import Path
 
 import uvicorn
@@ -19,6 +21,7 @@ import webview
 
 # Importing these files is what registers RT's actions, although the names are not used here.
 import rt.tools.files
+import rt.tools.memory
 import rt.tools.screen
 import rt.tools.system
 import rt.tools.web  # noqa: F401
@@ -26,10 +29,11 @@ from rt.app import App
 from rt.brain.loop import Brain
 from rt.config import Settings, load_settings
 from rt.events import Error, Level, Listen, Message
+from rt.notebook import Notebook
 from rt.own_window import FULL, LOG_FILE, TITLE, OwnWindow, explain_without_console, show_first, tell
 from rt.preferences import Preferences
 from rt.server import Hub, create_app
-from rt.setup import ICON, join_shortcut
+from rt.setup import ICON, join_shortcut, starts_with_windows
 from rt.shortcut import NAME, Shortcut
 
 UI_FOLDER = Path(__file__).parent / "page"  # Built from the ui folder. See ui/vite.config.ts.
@@ -144,6 +148,11 @@ class Core:
         """Cancel a shutdown, restart or sleep that is counting down, if there is one."""
         rt.tools.system.cancel_power()
 
+    def chime(self) -> None:
+        """Play the sound that the user chose in Windows for reminders, and do not wait for its end."""
+        with contextlib.suppress(RuntimeError):  # A PC without speakers still shows the reminder.
+            winsound.PlaySound("Notification.Reminder", winsound.SND_ALIAS | winsound.SND_ASYNC)
+
     # ---------- Running ----------
 
     def _make_shortcut(self, hub: Hub, preferences: Preferences) -> Shortcut:
@@ -165,9 +174,13 @@ class Core:
     async def _run(self) -> None:
         """Build RT from its parts and serve the window until told to stop."""
         settings = load_settings()
-        hub = Hub()
-        app = App(hub, settings, self)
-        brain = Brain(app.gate, app.emit, settings)
+        settings.start_with_windows = starts_with_windows()
+        hub, notebook = Hub(), Notebook()
+        app = App(hub, settings, self, notebook)
+        brain = Brain(app.gate, app.emit, settings, notebook=notebook)
+        # Actions are plain functions, so the parts they need are handed to them here.
+        rt.tools.memory.notebook = notebook
+        rt.tools.screen.settings, rt.tools.screen.look = settings, brain.look
         if self._text_only:
             speaker = listener = NoVoice(app)
         else:
@@ -186,10 +199,11 @@ class Core:
             preferences.start()
             if shortcut:
                 shortcut.start()
-            warming = asyncio.create_task(brain.warm_up())
+            beside = [asyncio.create_task(brain.warm_up()), asyncio.create_task(app.keep_time())]
             self._started.set()
             await serving
-            warming.cancel()
+            for task in beside:
+                task.cancel()
         finally:
             if shortcut:
                 shortcut.stop()
@@ -226,6 +240,7 @@ def run() -> None:
     """Read the options, start RT, and show the window until the user closes it."""
     options = argparse.ArgumentParser(prog="rt", description="RT, a voice and text assistant for Windows")
     options.add_argument("--text-only", action="store_true", help="start without the microphone and voice")
+    options.add_argument("--minimised", action="store_true", help="start in the taskbar")
     chosen = options.parse_args()
     if not (UI_FOLDER / "index.html").is_file():
         raise SystemExit(
@@ -243,7 +258,13 @@ def run() -> None:
     core.start()
     try:
         webview.create_window(
-            TITLE, core.url, width=FULL[0], height=FULL[1], min_size=(320, 320), background_color="#070d24"
+            TITLE,
+            core.url,
+            width=FULL[0],
+            height=FULL[1],
+            min_size=(320, 320),
+            background_color="#070d24",
+            minimized=chosen.minimised,
         )
         webview.start(icon=str(ICON))  # Returns when the window is closed.
     finally:

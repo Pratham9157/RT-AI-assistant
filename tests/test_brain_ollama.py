@@ -1,7 +1,9 @@
 """Tests for the AI on this PC, using a pretend Ollama."""
 
 import asyncio
+import base64
 import json
+from pathlib import Path
 
 import httpx
 import pytest
@@ -11,9 +13,12 @@ from rt.brain.loop import Brain
 from rt.brain.ollama import MODEL, Ollama
 from rt.brain.provider import ProviderFailed, Reply
 from rt.config import Settings
+from rt.notebook import Notebook
 from rt.safety import SafetyGate
 from rt.tools import registry
 from rt.tools.registry import TOOLS, Risk, tool
+
+EMPTY = Notebook(Path("never-written.json"))  # No test here adds a note, so there is no such file.
 
 
 @pytest.fixture
@@ -156,7 +161,7 @@ def test_a_proxy_never_sees_the_conversation(actions, monkeypatch):
         monkeypatch.delenv("NO_PROXY", raising=False)
         address = f"http://127.0.0.1:{here.sockets[0].getsockname()[1]}"
         monkeypatch.setattr(ollama, "ADDRESS", address)
-        ai = Brain(SafetyGate(None), None, Settings())._ais["ollama"]
+        ai = Brain(SafetyGate(None), None, Settings(), EMPTY)._ais["ollama"]
         reply = await ai.ask("", [{"role": "user", "content": "hi"}], actions)
         # An ordinary client does use the proxy, so this test can really fail.
         async with httpx.AsyncClient() as ordinary:
@@ -186,15 +191,51 @@ def test_ollama_reads_the_instructions_early_only_if_it_answers_first(order, war
             return Reply("", [])
 
     settings = Settings(provider_order=order)
-    asyncio.run(Brain(SafetyGate(None), None, settings, {"ollama": AI(), "gemini": AI()}).warm_up())
+    ais = {"ollama": AI(), "gemini": AI()}
+    asyncio.run(Brain(SafetyGate(None), None, settings, EMPTY, ais).warm_up())
     assert asked == [list(TOOLS.values())] * warmed
 
 
 def test_the_action_list_stays_short():
     """Every question includes all actions, so a much longer list would slow RT down for everyone."""
     from rt.brain.chat_api import describe
-    from rt.tools import files, screen, system, web
+    from rt.tools import files, memory, screen, system, web
 
-    assert files and screen and system and web  # Importing them is what registers the actions.
-    assert len(json.dumps([describe(each) for each in TOOLS.values()])) < 13_000
+    assert files and memory and screen and system and web  # Importing them is what registers the actions.
+    assert len(json.dumps([describe(each) for each in TOOLS.values()])) < 15_000
     assert "title" not in TOOLS["set_volume"].schema() and ollama.ROOM >= 8192
+
+
+def test_a_picture_goes_to_a_model_that_can_see():
+    """The model for words often cannot see, so RT asks Ollama which one can."""
+    abilities = {"small": ["completion"], "eyes": ["completion", "vision"], "more eyes": ["vision"]}
+    seen = []
+
+    def server(request):
+        """Pretend to have these models."""
+        if request.url.path.endswith("/tags"):
+            return httpx.Response(200, json={"models": [{"name": name} for name in abilities]})
+        body = json.loads(request.content)
+        if request.url.path.endswith("/show"):
+            return httpx.Response(200, json={"capabilities": abilities[body["model"]]})
+        seen.append(body)
+        return answer(content="A cat.")
+
+    async def look(ai):
+        """Ask about a picture, the way RT does: first check that the AI is ready."""
+        await ai.ready()
+        return await ai.look("Be eyes.", "What is this?", b"picture")
+
+    assert run(look, server) == "A cat."
+    assert seen[0]["model"] == "eyes" and seen[0]["tools"] == []
+    picture = base64.b64encode(b"picture").decode()
+    assert seen[0]["messages"][1] == {"role": "user", "content": "What is this?", "images": [picture]}
+    # A model that is already in memory and can see is not replaced by another one.
+    abilities["small"].append("vision")
+    run(look, server)
+    assert seen[1]["model"] == "small"
+    # Very old versions of Ollama do not say what a model can do.
+    abilities.clear()
+    abilities["small"] = None
+    with pytest.raises(ProviderFailed, match="no model that can see"):
+        run(look, server)

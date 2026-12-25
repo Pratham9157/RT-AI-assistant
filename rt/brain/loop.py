@@ -11,17 +11,20 @@ import json
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 import httpx
 
 from rt.brain.chat_api import SERVICES, ChatAPI
 from rt.brain.claude_code import ClaudeCode
+from rt.brain.context import with_context
 from rt.brain.ollama import Ollama
-from rt.brain.prompt import SYSTEM_PROMPT
+from rt.brain.prompt import EYES_PROMPT, SYSTEM_PROMPT
 from rt.brain.provider import AI, LABELS, ProviderFailed, Reply
 from rt.config import ProviderName, Settings
 from rt.events import Error, Event, Message, Provider, StateChanged
+from rt.notebook import Notebook
 from rt.safety import SafetyGate, ToolResult, Turn
 from rt.tools.registry import TOOLS, Tool
 
@@ -46,6 +49,7 @@ class _Request:
     providers: list[ProviderName]  # Those still worth trying, best first.
     turn: Turn = field(default_factory=Turn)
     current: ProviderName | None = None  # The AI answering now.
+    question: str = ""  # The user's message as this AI sees it, with the time, notes and routines.
     failures: list[str] = field(default_factory=list)  # Why earlier ones could not.
     actions: int = 0  # How many actions were requested so far.
     worked: bool = False  # Whether any of them did something.
@@ -69,6 +73,7 @@ class Brain:
         gate: SafetyGate,
         emit: Callable[[Event], Awaitable[None]],
         settings: Settings,
+        notebook: Notebook,
         ais: dict[ProviderName, AI] | None = None,
         max_actions: int = MAX_ACTIONS,
     ) -> None:
@@ -76,6 +81,7 @@ class Brain:
         self._gate = gate
         self._emit = emit
         self._settings = settings
+        self._notebook = notebook
         self._max_actions = max_actions
         if ais is None:
             # One shared client keeps connections open between steps, which makes answers faster.
@@ -133,13 +139,37 @@ class Brain:
                 # Tell the window who is answering, and what went wrong with those before.
                 request.current = name
                 await self._emit(Provider(name=LABELS[name], note=" ".join(request.failures)))
+                # Written once for all steps with this AI. If the time in it changed between two steps,
+                # Ollama would have to read everything after it again.
+                text, routines = request.messages[0]["content"], self._settings.routines
+                request.question = with_context(text, name, self._notebook, routines, datetime.now())
             earlier = [message for past in self._past for message in past.messages]
+            # Only this copy holds the notes. The conversation that RT remembers keeps the user's own words.
+            question = {"role": "user", "content": request.question}
+            messages = [*earlier, question, *request.messages[1:]]
             try:
-                return await self._ais[name].ask(SYSTEM_PROMPT, [*earlier, *request.messages], tools)
+                return await self._ais[name].ask(SYSTEM_PROMPT, messages, tools)
             except ProviderFailed as failure:
                 request.failures.append(f"{LABELS[name]} {failure}.")
                 request.providers.pop(0)
         return None
+
+    async def look(self, picture: bytes, question: str) -> str:
+        """Ask the first AI that can see one question about a PNG or JPEG picture, and return its words.
+
+        This question stands alone: no conversation, no notes and no actions go with it. The caller must
+        treat the answer as outside text, because it can repeat orders that are written in the picture.
+        """
+        failures: dict[ProviderName, str] = {}
+        for name in self._settings.provider_order:
+            if await self._is_set_up(name):
+                try:
+                    return await self._ais[name].look(EYES_PROMPT, question, picture)
+                except ProviderFailed as failure:  # Also when it has no model that can see.
+                    failures[name] = f"{LABELS[name]} {failure}."
+        # The user and the AI both read this, so it says what to do.
+        advice = "Try again later." if "gemini" in failures else "Save a free Gemini key in Settings."
+        raise RuntimeError(" ".join(["No AI could look at the picture.", *failures.values(), advice]))
 
     async def ready(self) -> dict[ProviderName, bool]:
         """Say which AIs have what they need, for the Settings screen."""

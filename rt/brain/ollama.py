@@ -5,10 +5,11 @@ Why it is not in chat_api.py: Ollama also offers the style of API used there, bu
 gets 4,096 tokens (parts of words) by default. RT's instructions alone take most of that, so little
 would be left for the conversation.
 
-Measured on a laptop without a graphics card, with llama3.2:3b: 42 seconds for the first answer,
-because the model first reads RT's instructions, and 1.5 to 4 seconds for each one after that.
+Measured on a laptop without a graphics card, with llama3.2:3b: 59 seconds for the first answer,
+because the model first reads RT's instructions, and 2 to 10 seconds for each one after that.
 """
 
+import base64
 import json
 import re
 from typing import Any
@@ -40,26 +41,52 @@ class Ollama:
 
     async def ready(self) -> bool:
         """Say whether Ollama is running and has a model that runs on this PC."""
-        try:
-            response = await self._client.get(f"{ADDRESS}/tags", timeout=CHECK_TIMEOUT)
-            # Ollama also lists models that run on its own servers. RT promises privacy, so it skips them.
-            installed = [
-                model["name"]
-                for model in response.json()["models"]
-                if not model.get("remote_host") and not model["name"].endswith("cloud")
-            ]
-        except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
-            return False  # Not running, or something else is using its address.
+        installed = await self._installed()
         # Use what the user already downloaded instead of failing because our default is missing.
         if installed and self._model not in installed:
             self._model = installed[0]
         return bool(installed)
 
+    async def _installed(self) -> list[str]:
+        """List the downloaded models. The list is empty if Ollama is not running."""
+        try:
+            response = await self._client.get(f"{ADDRESS}/tags", timeout=CHECK_TIMEOUT)
+            # Ollama also lists models that run on its own servers. RT promises privacy, so it skips them.
+            return [
+                model["name"]
+                for model in response.json()["models"]
+                if not model.get("remote_host") and not model["name"].endswith("cloud")
+            ]
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+            return []  # Not running, or something else is using its address.
+
     async def ask(self, system: str, messages: list[dict[str, Any]], tools: list[Tool]) -> Reply:
         """Send the conversation and return the answer, or raise ProviderFailed."""
+        return await self._chat(self._model, system, [_convert(message) for message in messages], tools)
+
+    async def look(self, system: str, question: str, picture: bytes) -> str:
+        """Answer one question about a picture, or raise ProviderFailed."""
+        # Pictures: https://docs.ollama.com/capabilities/vision, checked 2026-12-26.
+        message = {"role": "user", "content": question, "images": [base64.b64encode(picture).decode()]}
+        return (await self._chat(await self._find_eyes(), system, [message], [])).text
+
+    async def _find_eyes(self) -> str:
+        """Return a downloaded model that can see. The one RT already uses comes first."""
+        # sorted() puts False before True. Another model would have to be loaded first, which is slow.
+        for model in sorted(await self._installed(), key=lambda name: name != self._model):
+            # https://docs.ollama.com/api-reference/show-model-details, checked 2026-12-26.
+            details = await post(self._client, f"{ADDRESS}/show", {"model": model}, {}, CHECK_TIMEOUT)
+            if isinstance(details, dict) and "vision" in (details.get("capabilities") or []):
+                return model
+        raise ProviderFailed("has no model that can see pictures")
+
+    async def _chat(
+        self, model: str, system: str, messages: list[dict[str, Any]], tools: list[Tool]
+    ) -> Reply:
+        """Ask one model and read its answer."""
         body = {
-            "model": self._model,
-            "messages": [{"role": "system", "content": system}, *map(_convert, messages)],
+            "model": model,
+            "messages": [{"role": "system", "content": system}, *messages],
             "tools": [describe(tool) for tool in tools],
             "stream": False,
             "think": False,  # Thinking first can take minutes without a graphics card.

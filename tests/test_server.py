@@ -7,7 +7,15 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from rt.config import Settings
-from rt.events import Approval, ApprovalClosed, Error, SendText, SettingsShown, StateChanged
+from rt.events import (
+    Approval,
+    ApprovalClosed,
+    Error,
+    NotebookShown,
+    SendText,
+    SettingsShown,
+    StateChanged,
+)
 from rt.server import REFUSED, Hub, create_app
 
 ORIGIN = "http://127.0.0.1:8765"
@@ -67,17 +75,18 @@ def test_reconnecting_window_sees_open_questions(server):
 
 
 def test_window_catches_up_with_settings_and_early_problems(server):
-    """What happened before the window opened is shown once: the settings, and why something failed."""
+    """A late window gets the settings and the notebook, and hears once why something failed."""
     client, _ = server
     shown = SettingsShown(settings=Settings(), ready={}, recorded_words=[], voice=True, first_run=True)
 
     async def earlier():
-        """Report both while no window is connected."""
+        """Report everything while no window is connected."""
         await client.hub.emit(Error(text="No microphone."))
         await client.hub.emit(shown)
+        await client.hub.emit(NotebookShown(notes=[], reminders=[]))
 
     asyncio.run(earlier())
-    for expected in (["state", "settings", "error"], ["state", "settings"]):
+    for expected in (["state", "settings", "notebook", "error"], ["state", "settings", "notebook"]):
         with client.websocket_connect(WS, headers={"origin": ORIGIN}) as window:
             window.send_json(HELLO)
             assert [window.receive_json()["type"] for _ in expected] == expected

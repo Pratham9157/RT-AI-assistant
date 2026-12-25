@@ -9,6 +9,7 @@ which go through RT's safety gate like those of any other AI.
 """
 
 import asyncio
+import base64
 import json
 import re
 import shutil
@@ -19,13 +20,20 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
-from rt.brain.provider import Call, ProviderFailed, Reply, explain_status
+from rt.brain.provider import Call, ProviderFailed, Reply, explain_status, picture_type
 from rt.tools.registry import Tool
 
 TIMEOUT = 45.0  # Seconds. Answers took about 2 seconds in tests, but a busy PC starts programs slowly.
 
 # Where the VS Code extension keeps its copy of the program.
 VSCODE_PATTERN = ".vscode/extensions/anthropic.claude-code-*/resources/native-binary/claude.exe"
+
+# Used for every question. Flags: https://code.claude.com/docs/en/cli-reference, checked 2026-12-25. They
+# switch off Claude Code's own tools, add-ons, settings files and saved sessions.
+FLAGS = [
+    "-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--setting-sources", "",
+    "--no-session-persistence",
+]  # fmt: skip
 
 # Added to the shared instructions, because this provider has no built-in way to request actions.
 ANSWER_FORMAT = """
@@ -129,25 +137,51 @@ class ClaudeCode:
 
     async def ask(self, system: str, messages: list[dict[str, Any]], tools: list[Tool]) -> Reply:
         """Ask one question and return the answer, or raise ProviderFailed."""
-        program = self._program or [str(find_claude())]
-        # Flags: https://code.claude.com/docs/en/cli-reference, checked 2026-12-25. They switch off
-        # Claude Code's own tools, add-ons, settings files and saved sessions.
         arguments = [
-            "-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--setting-sources", "",
-            "--no-session-persistence", "--output-format", "json",
-            "--json-schema", _schema(tools), "--system-prompt", system + ANSWER_FORMAT,
+            "--output-format", "json", "--json-schema", _schema(tools),
+            "--system-prompt", system + ANSWER_FORMAT,
         ]  # fmt: skip
         # The conversation goes in through stdin, which allows 10 MB. All the arguments of a
         # Windows program together must stay under 32,767 characters.
         question = _write_out(messages, tools).encode()
         try:
-            return self._read(await self._run([*program, *arguments], question))
+            return self._read(await self._run(arguments, question))
         except _UnusableAnswer:
             # Seen once in testing after under a second. The same question then worked, so ask again.
-            return self._read(await self._run([*program, *arguments], question))
+            return self._read(await self._run(arguments, question))
 
-    async def _run(self, command: list[str], question: bytes) -> bytes:
+    async def look(self, system: str, question: str, picture: bytes) -> str:
+        """Answer one question about a picture, or raise ProviderFailed."""
+        # A picture can only go in through stdin as a "stream-json" message, and the answer then has to
+        # come out in the same form. Claude Code still gets no tools. Checked 2026-12-26:
+        # https://code.claude.com/docs/en/cli-reference (--input-format, --output-format, --verbose)
+        # https://code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode#send-a-follow-up-with-an-image
+        arguments = [
+            "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+            "--system-prompt", system,
+        ]  # fmt: skip
+        source = {
+            "type": "base64",
+            "media_type": picture_type(picture),
+            "data": base64.b64encode(picture).decode(),
+        }
+        content = [{"type": "image", "source": source}, {"type": "text", "text": question}]
+        message = {"type": "user", "message": {"role": "user", "content": content}}
+        output = await self._run(arguments, json.dumps(message).encode() + b"\n")
+        try:
+            # It prints one line for each thing that happens. The answer is in the one called "result".
+            results = [line for line in map(json.loads, output.splitlines()) if line["type"] == "result"]
+            self._check(results[-1])
+            words = results[-1]["result"].strip()
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+            raise ProviderFailed("sent an answer RT could not use") from None
+        if not words:
+            raise ProviderFailed("sent an empty answer")
+        return words
+
+    async def _run(self, arguments: list[str], question: bytes) -> bytes:
         """Run the program in an empty folder and return what it printed."""
+        command = [*(self._program or [str(find_claude())]), *FLAGS, *arguments]
         # The folder is empty so Claude Code finds no project files or instructions in it.
         with tempfile.TemporaryDirectory(prefix="rt-", ignore_cleanup_errors=True) as folder:
             try:
@@ -174,16 +208,21 @@ class ClaudeCode:
                     await process.wait()
 
     @staticmethod
+    def _check(result: dict[str, Any]) -> None:
+        """Raise ProviderFailed if the program reports a problem."""
+        if result["is_error"]:
+            # Its own error text is only searched, never shown, because it may be private.
+            if "Not logged in" in str(result.get("result")):
+                raise ProviderFailed("is not signed in")
+            status = result.get("api_error_status")
+            raise ProviderFailed(explain_status(status) if status else "reported an error")
+
+    @staticmethod
     def _read(output: bytes) -> Reply:
         """Check the program's answer and turn it into a Reply."""
         try:
             result = json.loads(output)
-            if result["is_error"]:
-                # Its own error text is only searched, never shown, because it may be private.
-                if "Not logged in" in str(result.get("result")):
-                    raise ProviderFailed("is not signed in")
-                status = result.get("api_error_status")
-                raise ProviderFailed(explain_status(status) if status else "reported an error")
+            ClaudeCode._check(result)
             answer = _Answer.model_validate(result["structured_output"])
         except (ValueError, KeyError, TypeError, ValidationError):
             raise _UnusableAnswer("sent an answer RT could not use") from None

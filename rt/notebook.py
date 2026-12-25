@@ -16,7 +16,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, StringConstraints, ValidationError
 
-from rt.config import SETTINGS_FILE
+from rt.config import SETTINGS_FILE, replace_file
 
 NOTEBOOK_FILE = SETTINGS_FILE.with_name("notebook.json")
 # Every request takes all notes along, so their number and length must stay small.
@@ -185,10 +185,6 @@ class Notebook:
     def _save(self, **changed: list) -> None:
         """Write the file first and use the change second, so what RT shows is really saved."""
         contents = self._contents.model_copy(update=changed)
-        self._file.parent.mkdir(parents=True, exist_ok=True)
-        # Write a second file and swap it in, so a crash halfway cannot leave a half-written file.
-        temporary = self._file.with_suffix(".tmp")
-        temporary.write_text(contents.model_dump_json(indent=2), encoding="utf-8")
-        temporary.replace(self._file)
+        replace_file(self._file, contents.model_dump_json(indent=2))
         self._contents = contents
         self.on_change()

@@ -16,6 +16,7 @@ import subprocess
 import threading
 import time
 import unicodedata
+from collections.abc import Iterator
 from ctypes import wintypes
 from dataclasses import dataclass
 from datetime import datetime
@@ -42,6 +43,7 @@ _SHUTDOWN = str(_SYSTEM32 / "shutdown.exe")
 _POWERSHELL = str(_SYSTEM32 / "WindowsPowerShell" / "v1.0" / "powershell.exe")
 
 POWER_DELAY = 30  # Seconds between approving a shutdown and it happening, so it can be cancelled.
+LONGEST_SIDE = 1600  # Pixels of a picture for the AI. Text stays readable, and more would cost more quota.
 OUTPUT_LIMIT = 10_000  # Characters of command output that are kept. The AI gets less: see rt/brain/loop.py.
 
 Name = Annotated[str, Field(min_length=1, max_length=100)]
@@ -363,6 +365,20 @@ def media_control(action: Literal["play_pause", "next", "previous"]) -> str:
 # ---------- Looking at the PC ----------
 
 
+@contextlib.contextmanager
+def _in_scale(scale: int) -> Iterator[None]:
+    """Let this thread measure in one kind of pixels, and put back what it used before.
+
+    Windows tells programs that do not know about scaling smaller sizes, so that pictures get cut off.
+    """
+    _user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+    before = _user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(scale))
+    try:
+        yield
+    finally:
+        _user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(before))
+
+
 def _save_screen(file: Path) -> None:
     """Save a picture of all monitors as a PNG file."""
     # .NET comes with Windows, and pywebview already installs the bridge to it (pythonnet).
@@ -372,22 +388,69 @@ def _save_screen(file: Path) -> None:
     from System.Drawing import Bitmap, Graphics
     from System.Drawing.Imaging import ImageFormat
 
-    # -4 asks for real pixels. Without it, screens with scaling give a cut-off picture.
-    _user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
-    before = _user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
-    try:
+    with _in_scale(-4):  # -4 asks for real pixels.
         # 76 to 79 are the left edge, top edge, width and height of all monitors together.
         left, top, width, height = (_user32.GetSystemMetrics(number) for number in range(76, 80))
-        picture = Bitmap(width, height)
-        try:
-            painter = Graphics.FromImage(picture)
-            painter.CopyFromScreen(left, top, 0, 0, picture.Size)
-            painter.Dispose()
+        with Bitmap(width, height) as picture:
+            with Graphics.FromImage(picture) as painter:
+                painter.CopyFromScreen(left, top, 0, 0, picture.Size)
             picture.Save(str(file), ImageFormat.Png)
-        finally:
-            picture.Dispose()
-    finally:
-        _user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(before))
+
+
+def window_picture(window: Window) -> bytes:
+    """Return a picture of what one window shows, as a JPEG. Not an action: see look_at_window.
+
+    The window draws itself, so nothing that lies in front of it gets into the picture. Nothing is
+    written to the disk. An app that does not answer keeps this waiting, so the caller checks that first.
+    """
+    import clr
+
+    clr.AddReference("System.Drawing")
+    from System.Drawing import Bitmap, Graphics
+    from System.Drawing.Drawing2D import InterpolationMode
+    from System.Drawing.Imaging import ImageFormat, PixelFormat
+    from System.IO import MemoryStream
+
+    def encode(picture: Any, form: Any) -> bytes:
+        """Turn a picture into the bytes of a file, without making a file."""
+        with MemoryStream() as stream:
+            picture.Save(stream, form)
+            return bytes(stream.ToArray())
+
+    handle, inside = wintypes.HWND(window.handle), wintypes.RECT()
+    _user32.GetWindowDpiAwarenessContext.restype = ctypes.c_void_p
+    # Measured in the window's own scale, because a window also draws itself in that scale.
+    with _in_scale(_user32.GetWindowDpiAwarenessContext(handle)):
+        _user32.GetClientRect(handle, ctypes.byref(inside))
+        width, height = inside.right, inside.bottom  # Without the frame, so left and top are 0.
+        if not width or not height:
+            raise RuntimeError("That window has no picture to show.")
+        smaller = min(1, LONGEST_SIDE / max(width, height))
+        size = [max(1, round(length * smaller)) for length in (width, height)]
+
+        # "with" gives everything back to Windows, also after an error.
+        colours = PixelFormat.Format24bppRgb
+        with Bitmap(width, height, colours) as picture, Bitmap(*size, colours) as small:
+            # The first picture of a window is sometimes black, so black counts only after three tries.
+            for wait in (0.0, 0.2, 0.5):
+                time.sleep(wait)
+                with Graphics.FromImage(picture) as painter:
+                    place = painter.GetHdc()
+                    try:
+                        # 1 leaves out the frame. 2 also gets what the graphics card draws, as in browsers.
+                        done = _user32.PrintWindow(handle, wintypes.HDC(place.ToInt64()), 1 | 2)
+                    finally:
+                        painter.ReleaseHdc(place)
+                if not done:
+                    raise RuntimeError("Windows could not take a picture of that window.")
+                with Graphics.FromImage(small) as painter:
+                    painter.InterpolationMode = InterpolationMode.HighQualityBicubic
+                    painter.DrawImage(picture, 0, 0, *size)
+                # In a BMP the plain colours start at byte 54, and black is 0.
+                if any(encode(small, ImageFormat.Bmp)[54:]):
+                    return encode(small, ImageFormat.Jpeg)
+    # Windows gives a black picture of windows that forbid pictures. RT respects that.
+    raise RuntimeError("The picture is only black. That app may not allow pictures.")
 
 
 @tool(Risk.CHANGES)

@@ -1,4 +1,6 @@
-"""The two steps of installing and removing RT that PowerShell cannot do well. Used by install.ps1.
+"""RT's shortcuts, and the two steps of installing and removing RT that PowerShell cannot do well.
+
+install.ps1 uses these two. RT itself uses start_with_windows when that setting changes.
 
     python -m rt.setup shortcut <file>   creates the shortcut for the Start menu
     python -m rt.setup forget-keys       deletes the saved API keys
@@ -18,6 +20,7 @@ ICON = Path(__file__).parent / "icon.ico"
 # Windows uses this name to see that the shortcut and the window belong together. Without it, "Pin to
 # taskbar" would pin Python instead of RT.
 APP_ID = "RT.Assistant"
+STARTUP_FILE = "RT assistant.lnk"  # install.ps1 knows this name too, and deletes the file with RT.
 
 
 def join_shortcut() -> None:
@@ -25,8 +28,11 @@ def join_shortcut() -> None:
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
 
 
-def make_shortcut(file: Path) -> None:
-    """Create a shortcut that starts the RT belonging to this Python, without a console."""
+def make_shortcut(file: Path, options: str = "") -> None:
+    """Create a shortcut that starts the RT belonging to this Python, without a console.
+
+    The options are RT's own, such as --minimised.
+    """
     import comtypes.client
     from comtypes import GUID
     from comtypes.automation import VT_LPWSTR
@@ -38,7 +44,7 @@ def make_shortcut(file: Path) -> None:
     link = comtypes.client.CreateObject(ShellLink, interface=IShellLinkW)
     link.SetPath(str(Path(sys.executable).with_name("pythonw.exe")))
     # -I makes Python ignore other folders and settings, so only the installed RT can be loaded.
-    link.SetArguments("-I -m rt")
+    link.SetArguments(f"-I -m rt {options}".strip())
     link.SetWorkingDirectory(sys.prefix)
     link.SetIconLocation(str(ICON), 0)
     link.SetDescription("Voice and text assistant")
@@ -50,6 +56,33 @@ def make_shortcut(file: Path) -> None:
     properties.SetValue(key, name)
     properties.Commit()
     link.QueryInterface(IPersistFile).Save(str(file), True)
+
+
+def _startup_folder() -> Path:
+    """Ask Windows for the folder of programs that open with it, because the user can move that folder."""
+    name = ctypes.create_unicode_buffer(260)
+    ctypes.oledll.shell32.SHGetFolderPathW(None, 7, None, 0, name)  # 7 is Startup. Raises if it fails.
+    return Path(name.value)
+
+
+def start_with_windows(on: bool) -> None:
+    """Let RT open by itself when the user signs in to Windows, or no longer. Raises if that fails.
+
+    Can be called from any thread.
+    """
+    from rt.tools.system import _start_com
+
+    file = _startup_folder() / STARTUP_FILE
+    if on:
+        _start_com()  # Windows makes shortcuts only for threads that did this.
+        make_shortcut(file, "--minimised")
+    else:
+        file.unlink(missing_ok=True)
+
+
+def starts_with_windows() -> bool:
+    """Say whether RT really opens with Windows. The shortcut goes when RT is removed, a setting stays."""
+    return (_startup_folder() / STARTUP_FILE).exists()
 
 
 def forget_keys() -> None:

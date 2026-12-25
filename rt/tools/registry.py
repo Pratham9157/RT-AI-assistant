@@ -61,6 +61,18 @@ def _shorten(schema: Any) -> Any:
     return {k: _shorten(v) for k, v in schema.items() if k not in extra or isinstance(v, dict)}
 
 
+def one_line(text: str) -> str:
+    """Accept only text that the user can see completely, for arguments where nothing may be hidden.
+
+    Line breaks and tabs act like a key press in many apps. Other invisible characters could make a
+    question look different from what really happens.
+    """
+    # Hindi and Gujarati spelling needs two invisible letters that Python calls unprintable.
+    if not text.replace("\u200c", "").replace("\u200d", "").isprintable():
+        raise ValueError("Use one line of ordinary text, without hidden characters.")
+    return text
+
+
 # Every registered action, by name. This is the complete list of what RT can do.
 TOOLS: dict[str, Tool] = {}
 

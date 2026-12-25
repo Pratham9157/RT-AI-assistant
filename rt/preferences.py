@@ -26,6 +26,7 @@ from rt.events import (
     StateChanged,
 )
 from rt.server import Hub
+from rt.setup import start_with_windows
 
 STEPS = 3  # How often the user says a new wake word. More would be tiring, and fewer is unreliable.
 # A change to one of these only takes effect when the microphone is opened again.
@@ -111,6 +112,14 @@ class Preferences:
 
     async def _save(self, new: Settings) -> None:
         """Use the new settings at once, and keep them for next time."""
+        before = self._settings.start_with_windows
+        if new.start_with_windows != before:
+            try:
+                await asyncio.to_thread(start_with_windows, new.start_with_windows)
+            except Exception as error:  # Windows has many error types. The other settings are still saved.
+                new = new.model_copy(update={"start_with_windows": before})
+                text = f"Windows did not let RT change whether it starts by itself ({type(error).__name__})."
+                await self._hub.emit(Error(text=text))
         restart = any(getattr(new, name) != getattr(self._settings, name) for name in FOR_LISTENING)
         # Change the shared object instead of replacing it, because the other parts hold it too.
         for name in Settings.model_fields:

@@ -96,6 +96,8 @@ def world(tmp_path, monkeypatch):
         return "sound"
 
     monkeypatch.setattr("rt.preferences.set_key", set_key)
+    # Replaced for every test, so none can ever change what starts with the real Windows.
+    monkeypatch.setattr("rt.preferences.start_with_windows", lambda on: here.log.append(f"startup {on}"))
     monkeypatch.setattr(listener, "record_sample", record)
     monkeypatch.setattr(wake, "save_recorded_word", save_word)
     monkeypatch.setattr(wake, "recorded_words", lambda: [wake.RecordedWord(n, [], 1) for n in here.words])
@@ -141,6 +143,26 @@ def test_a_change_works_at_once_and_is_kept(world):
     world.play(steps)
     assert load_settings(world.file).wake_words == ["Jarvis"]
     assert world.last(SettingsShown).first_run is False
+
+
+def test_starting_with_windows(world, monkeypatch):
+    """Windows is only asked when this setting changes. If it refuses, the rest is still saved."""
+
+    async def steps(send, preferences):
+        """Turn it on, change something else, and then turn it off while Windows refuses."""
+        await send(type="save_settings", settings=Settings(start_with_windows=True).model_dump())
+        await send(
+            type="save_settings", settings=Settings(start_with_windows=True, voice="male").model_dump()
+        )
+        assert world.log == ["startup True"]
+        monkeypatch.setattr("rt.preferences.start_with_windows", lambda on: 1 / 0)
+        await send(type="save_settings", settings=Settings(voice_replies=False).model_dump())
+
+    world.play(steps)
+    saved = load_settings(world.file)
+    assert saved.start_with_windows and not saved.voice_replies
+    assert world.last(SettingsShown).settings == saved
+    assert "did not let RT change" in world.last(Error).text
 
 
 def test_a_key_is_kept_but_never_sent_back(world):

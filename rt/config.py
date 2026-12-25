@@ -5,6 +5,7 @@ keys are secrets, so they go in Windows Credential Manager and never in a file.
 """
 
 import os
+import time
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -71,11 +72,24 @@ def load_settings(path: Path = SETTINGS_FILE) -> Settings:
 
 
 def save_settings(settings: Settings, path: Path = SETTINGS_FILE) -> None:
-    """Save the settings without risking the old file."""
+    """Save the settings."""
+    replace_file(path, settings.model_dump_json(indent=2))
+
+
+def replace_file(path: Path, text: str) -> None:
+    """Write a file without risking the old one. The notebook uses this too."""
     path.parent.mkdir(parents=True, exist_ok=True)
     # Write a second file and swap it in, so a crash halfway cannot leave a half-written file.
     temporary = path.with_suffix(".tmp")
-    temporary.write_text(settings.model_dump_json(indent=2), encoding="utf-8")
+    temporary.write_text(text, encoding="utf-8")
+    # Another program, such as a virus scanner, can hold a new file for a moment. Windows then refuses
+    # the swap. In a test that happened to 9 of 600 quick saves, and all worked within 31 ms.
+    for wait in (0.02, 0.05, 0.1, 0.2):
+        try:
+            temporary.replace(path)
+            return
+        except PermissionError:
+            time.sleep(wait)
     temporary.replace(path)
 
 

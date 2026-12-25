@@ -11,6 +11,9 @@ A voice and text assistant that controls a Windows PC. You can talk or type to i
 | "Find my resume in Documents" | Searches your files |
 | "Play some lo-fi on YouTube" | Opens a matching video |
 | "What does this page say?" | Reads the window you are using |
+| "યાદ રાખજે કે મારી ગાડી ત્રીજા માળે છે" | Remembers where you parked, until you tell it to forget |
+| "मुझे बीस मिनट में चाय याद दिलाना" | Reminds you about the tea in 20 minutes |
+| "Good night" | Does everything you wrote down for "good night" |
 | "Delete old-notes.txt" | **Asks first**, then moves it to the Recycle Bin |
 
 > **RT is young.** It has been tested with computer-made voices, test windows and pretend actions, and barely in daily use. Groq, Gemini and Grok have not been tried with real keys. Start with harmless requests.
@@ -38,7 +41,7 @@ RT needs at least one AI. Open **Settings** and set up any of these. RT tries th
 | Gemini | A key from [aistudio.google.com](https://aistudio.google.com). Has a free tier |
 | Groq | A key from [console.groq.com](https://console.groq.com). Has a free tier |
 | Grok | A key from [console.x.ai](https://console.x.ai) |
-| Ollama | [Ollama](https://ollama.com) with a model. RT was tried with `ollama pull llama3.2:3b`. Free and private, but slow without a graphics card, and better at commands than at general questions |
+| Ollama | [Ollama](https://ollama.com) with a model. RT was tried with `ollama pull llama3.2:3b`. Free and private, but slow without a graphics card. This small model handles simple commands, but often gets notes, reminders and routines wrong |
 | Claude Code | [Claude Code](https://code.claude.com), installed and signed in by you. Off until you turn it on |
 
 A Groq or Gemini key should also make RT understand speech better. Without one, speech is recognised on your PC. In that case, choose your language in Settings, because RT often confuses the three when it has to guess.
@@ -55,6 +58,18 @@ A Groq or Gemini key should also make RT understand speech better. Without one, 
 
 ![The voice settings: language, spoken replies and wake words](ui/screenshots/settings-full-2-voice.png)
 
+## Let it remember and remind you
+
+- **Notes:** say "Remember that my sister's birthday is on 4 May". RT keeps only what you ask it to keep.
+- **Reminders:** once, daily, on weekdays or weekly. RT comes forward, plays a sound and says them. They ring only while RT is open. What you missed rings when it opens again, and RT can open by itself when Windows starts.
+- **Routines:** give several steps one name, such as "Good night: mute the sound, then lock the PC". Start one by saying its name, typing it, or with one click.
+
+The Notebook button shows all of it, and deletes what you no longer want. Your notes and reminders are in one file on your PC. Your notes and routines go to the AI with every request, so do not store passwords in them.
+
+## Let it see
+
+RT reads most windows as text. Pictures, games and drawings have none. If you turn on **Let RT see windows** in Settings, RT can send a picture of one window to an AI that can see, and answer questions about it. It never sends the whole screen.
+
 ## Keep it beside your work
 
 The button next to Settings makes the window small. It then stays in a corner above your other apps, so you always see what RT is doing.
@@ -63,13 +78,14 @@ The button next to Settings makes the window small. It then stays in a corner ab
 
 ## Safety
 
-An assistant that controls a PC needs strict limits. The AI can only ask for one of 36 actions, and RT's own code decides what happens:
+An assistant that controls a PC needs strict limits. The AI can only ask for one of 43 actions, and RT's own code decides what happens:
 
 - **It asks first** before deleting, closing apps, running commands, clicking or typing in other windows, or shutting down. No answer means no.
 - **The question shows the real target.** For a click, that is the window, app, website and button as Windows reports them, and the text beside the button. If any of it changes before you say yes, RT does nothing. Only a clock or the number of unread messages may differ.
 - **It distrusts what it reads.** After RT reads a web page, file or window, it asks before every action that changes something. Only harmless ones, such as volume and arranging windows, never ask.
 - **Deleted files** go to the Recycle Bin, and system folders are off limits.
 - **RT cannot approve its own requests.** It never clicks or types in its own window.
+- **Nothing happens behind your back.** A reminder only speaks. It never starts an action.
 
 Your requests, and whatever RT reads for them, go to the AI that answers. If it fails, the next one you set up gets them. Spoken replies use Microsoft's online voices. [What leaves the PC](docs/PLAN.md#what-leaves-the-pc) lists everything and how to turn it off.
 

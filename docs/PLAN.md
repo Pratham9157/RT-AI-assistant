@@ -144,8 +144,10 @@ explicitly settle personal use of this kind, so check the current terms at
 | What | Where to | How to prevent it |
 |---|---|---|
 | Requests, results, and pages, files and windows RT read | The AI in use. If it fails, the next one with a key | Save no keys, and use only Ollama |
+| Your notes, routines, and reminders that just rang, with every request | The same | The same, or delete them in the window |
+| Pictures of a window, when you ask about one | The first AI in your order that can see | Leave "Let RT see windows" off, as it is at first |
 | Speech after waking | Groq or Gemini, if a key is saved | Save no key. RT then recognises speech on this PC |
-| The text of spoken replies | Microsoft's online voices | Turn off spoken replies |
+| The text of spoken replies and reminders | Microsoft's online voices | Turn off spoken replies |
 | Searches, and requests for pages and videos | Google, YouTube and the website you ask about | Do not ask RT to use the web |
 | Requests for the speech models, once | alphacephei.com and huggingface.co | Start RT with `--text-only` |
 
@@ -184,6 +186,8 @@ rooms still need testing.
 | Offline backup voices | Only English is installed on the test PC | Show the reply as text when no matching voice exists |
 | Offline, the language is a guess | With automatic language, 60 of 72 Hindi and Gujarati recordings got the right one, and 12 of 16 English ones | Choose one language in Settings, or save a free Groq or Gemini key |
 | Offline speech to text is weaker | Average similarity to the spoken sentence, over 8 clips each: Hindi 0.92 at 0.6 s per clip, Gujarati 0.84 at 1.9 s. "ક્રોમ" (Chrome) was heard as "ગ્રુપ" (group) | Use it as a backup, show what was heard, and keep asking before risky actions |
+| Small models on the PC are weak at the things version 2 adds | llama3.2:3b opened apps and set the volume correctly, but often chose the wrong action for routines, notes and repeating reminders. Larger ones were not tested | Say so in the README, and show every action in the window |
+| An AI can claim that it cannot look at a picture | With one Gujarati question, Claude Code did not even try in 2 of 2 cases. After a clearer instruction it looked in 10 of 11 | Ask again. The window shows whether RT really looked |
 | Free AI limits change often | Published Gemini limits disagree widely | Fallback order, and a clear message in the window |
 | Clicking on screen can go wrong | On test windows, all clicks reached the right button, by name and without moving the mouse. Some apps, such as games, do not tell Windows what they show | Use exact names, show the target, and say so when a window cannot be read. Pictures for such apps come later |
 
@@ -291,7 +295,7 @@ These continue the list in section 4.
     PC is locked, RT only says that there is a reminder, not what it says.
 15. **Only the user writes routines,** in the window. Each step passes the safety gate as usual.
 16. **Pictures are off until the user turns them on.** RT then sends one window, never the whole screen
-    and never its own. What the AI says about a picture counts as outside text, and RT never clicks at
+    and never its own, and not while a password box is visible in it. What the AI says about a picture counts as outside text, and RT never clicks at
     a place it only saw in a picture.
 
 ### Build order

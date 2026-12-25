@@ -3,12 +3,14 @@
 import asyncio
 import ctypes
 import os
+import threading
 from dataclasses import replace
 
 import comtypes
 import pytest
 from pydantic import ValidationError
 
+from rt.config import Settings
 from rt.events import Action, Approval
 from rt.safety import SafetyGate, Turn
 from rt.tools import screen, system
@@ -102,7 +104,7 @@ def use(name, window, control, **more):
     return TOOLS[name].run(**args, target=TOOLS[name].aim(**args))
 
 
-def ask(name, args, meanwhile=lambda: None):
+def ask(name, args, meanwhile=lambda: None, tainted=False):
     """Use the real safety gate and say yes. Something can happen on the screen before that."""
     questions = []
 
@@ -119,7 +121,7 @@ def ask(name, args, meanwhile=lambda: None):
                 assert event.args.keys() >= args.keys()
 
         gate = SafetyGate(emit)
-        return await gate.run(name, args, Turn())
+        return await gate.run(name, args, Turn(tainted))
 
     return asyncio.run(go()), questions
 
@@ -553,3 +555,116 @@ def test_typing_stops_when_the_focus_moves(pc, moved):
     with pytest.raises(RuntimeError, match="stopped typing"):
         use("type_and_enter", "notepad", "Message", text="a" * 120)
     assert pc.log[2:] == ["a" * 50]
+
+
+# ---------- Looking at a picture ----------
+
+
+@pytest.fixture
+def eyes(pc, monkeypatch):
+    """Turn pictures on, with a pretend camera and a pretend AI. Both write down what they get."""
+    settings = Settings(pictures_enabled=True)
+
+    def picture(window):
+        """Take a pretend picture. Real ones take a moment, so this must not run where RT itself runs."""
+        assert threading.current_thread() is not threading.main_thread()
+        pc.log.append(f"picture of {window.handle}")
+        return b"jpeg"
+
+    async def look(data, question):
+        """Answer like an AI that can see."""
+        pc.log.append((data, question))
+        return "A cat on a sofa."
+
+    monkeypatch.setattr(system, "window_picture", picture)
+    monkeypatch.setattr(screen, "look", look)
+    monkeypatch.setattr(screen, "settings", settings)
+    pc.windows = [Window(7, "Cat\u200b.png - Paint", "mspaint", False)]
+    return settings
+
+
+SEEN = ["picture of 7", (b"jpeg", "What is this?")]
+
+
+def test_an_ai_that_can_see_answers(pc, eyes):
+    """The answer is outside text, because a picture can contain words written by anybody."""
+    result, questions = ask("look_at_window", {"name": "paint", "question": "What is this?"})
+    assert result.ok and result.untrusted and questions == [] and pc.log == SEEN
+    assert result.text == "Window: Cat.png - Paint [mspaint]\nA cat on a sofa."
+
+
+def test_the_question_names_the_real_window(pc, eyes):
+    """After outside text RT asks first. The question shows what Windows says, not what the AI wrote."""
+    result, [question] = ask("look_at_window", {"name": "", "question": "What is this?"}, tainted=True)
+    assert question == {"name": "Cat.png - Paint", "app": "mspaint", "question": "What is this?"}
+    assert result.ok and pc.log == SEEN
+
+
+def test_without_the_setting_no_picture_is_taken(pc, eyes):
+    """Pictures are off until the user turns them on, and the AI can say where."""
+    eyes.pictures_enabled = False
+    result, questions = ask("look_at_window", {"question": "What is this?"}, tainted=True)
+    assert not result.ok and "Settings" in result.text and questions == [] and pc.log == []
+
+
+def test_before_rt_is_ready_there_are_no_pictures(pc, eyes, monkeypatch):
+    """The settings and the AI are given to this action while RT starts."""
+    for name in ("look", "settings"):
+        with monkeypatch.context() as change:
+            change.setattr(screen, name, None)
+            result, _ = ask("look_at_window", {"question": "What is this?"})
+            assert not result.ok and "not ready" in result.text and pc.log == []
+
+
+def test_no_picture_of_rt_or_of_a_minimised_window(pc, eyes):
+    """RT's window could show keys or its own questions. A minimised window has nothing to show."""
+    pc.windows = [replace(pc.windows[0], minimised=True)]
+    result, _ = ask("look_at_window", {"question": "What is this?"})
+    assert not result.ok and "minimised" in result.text
+    pc.windows, pc.owner = [replace(pc.windows[0], minimised=False)], os.getpid()
+    for name in ("", "paint"):
+        result, _ = ask("look_at_window", {"name": name, "question": "What is this?"})
+        assert not result.ok and "own window" in result.text
+    assert pc.log == []
+
+
+@pytest.mark.parametrize(
+    "change", [{"title": "My bank"}, {"app": "chrome"}, {"handle": 8}, {"minimised": True}]
+)
+def test_only_the_window_in_the_question_is_captured(pc, eyes, change):
+    """The user said yes to what was there, and not to what came after it."""
+
+    def swap():
+        """Change one thing while the user is reading."""
+        pc.windows = [replace(pc.windows[0], **change)]
+
+    result, [_] = ask("look_at_window", {"question": "What is this?"}, swap, tainted=True)
+    assert not result.ok and "changed" in result.text and pc.log == []
+
+
+@pytest.mark.parametrize(
+    ("thing", "allowed"),
+    [
+        ((EDIT, "Secret", {"password": True}), False),
+        ((EDIT, "Password"), False),  # Its letters may have been made visible.
+        ((LINK, "Forgot password?"), True),
+    ],
+)
+def test_no_picture_while_a_password_box_is_visible(pc, eyes, thing, allowed):
+    """A picture would show a password that was made visible."""
+    pc.show((TEXT, "Welcome"), thing)
+    result, _ = ask("look_at_window", {"question": "What is this?"})
+    assert result.ok == allowed and (pc.log == SEEN) == allowed
+    assert allowed or "password" in result.text
+
+
+def test_an_app_that_does_not_answer_is_left_alone(pc, eyes, monkeypatch):
+    """Taking its picture would wait until the app works again, and RT could not check for passwords."""
+
+    def frozen(window):
+        """Fail as Windows does after some seconds."""
+        raise comtypes.COMError(-2146233083, None, None)
+
+    monkeypatch.setattr(screen, "_look", frozen)
+    result, _ = ask("look_at_window", {"question": "What is this?"})
+    assert not result.ok and "does not answer" in result.text and pc.log == []

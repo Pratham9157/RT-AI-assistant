@@ -5,13 +5,14 @@ answer. They differ only in the small table below. Ollama has its own file, rt/b
 """
 
 import asyncio
+import base64
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
 
-from rt.brain.provider import Call, ProviderFailed, Reply, explain_status
+from rt.brain.provider import Call, ProviderFailed, Reply, explain_status, picture_type
 from rt.config import ProviderName, get_key
 from rt.tools.registry import Tool
 
@@ -23,6 +24,8 @@ class Service:
     base_url: str
     model: str
     timeout: float = 30.0  # Seconds to wait for a whole answer.
+    # What a question about a picture needs to be different, for a service whose usual model cannot see.
+    eyes: dict[str, str] = field(default_factory=dict)
 
 
 # Addresses, model names and tool calling were checked on 2026-12-25 in the official pages:
@@ -34,9 +37,22 @@ class Service:
 #         https://docs.grok.com/docs/models and /docs/guides/function-calling (model, tools)
 #         xAI calls this API style deprecated in favour of its Responses API, with no end date:
 #         https://docs.grok.com/developers/model-capabilities/text/comparison
+#
+# Which models can see, and how a picture is sent, was checked on 2026-12-26 in the official pages:
+# gemini: https://aistudio.google.com/docs/openai#image-understanding (the same model, "image_url")
+# groq:   https://console.groq.com/docs/model/openai/gpt-oss-120b (the usual model reads only text)
+#         https://console.groq.com/docs/vision (the model below, "image_url")
+#         https://console.groq.com/docs/models calls it a preview, so it may disappear at short notice.
+#         https://console.groq.com/docs/reasoning ("none", or its thoughts would be in the answer)
+# xai:    https://docs.grok.com/developers/models/grok-4.7 (the same model takes images)
+#         https://docs.grok.com/developers/model-capabilities/legacy/chat-completions ("image_url")
 SERVICES: dict[ProviderName, Service] = {
     "gemini": Service("https://generativelanguage.googleapis.com/v1beta/openai", "gemini-helium"),
-    "groq": Service("https://api.groq.com/openai/v1", "openai/gpt-oss-120b"),
+    "groq": Service(
+        "https://api.groq.com/openai/v1",
+        "openai/gpt-oss-120b",
+        eyes={"model": "qwen/qwen3.8-27b", "reasoning_effort": "none"},
+    ),
     "xai": Service("https://api.grok.com/v1", "grok-4.7"),
 }
 
@@ -133,6 +149,22 @@ class ChatAPI:
         }
         if tools:
             body["tools"] = [describe(tool) for tool in tools]
+        return await self._send(body)
+
+    async def look(self, system: str, question: str, picture: bytes) -> str:
+        """Answer one question about a picture, or raise ProviderFailed."""
+        # The picture travels inside the request, so it is never stored at an address of its own.
+        address = f"data:{picture_type(picture)};base64,{base64.b64encode(picture).decode()}"
+        content = [
+            {"type": "text", "text": question},
+            {"type": "image_url", "image_url": {"url": address}},
+        ]
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": content}]
+        body = {"model": self._service.model, "messages": messages, **self._service.eyes}
+        return (await self._send(body)).text
+
+    async def _send(self, body: dict[str, Any]) -> Reply:
+        """Send one request with the user's key and read the answer."""
         # The key goes in a header and never in the address, because addresses end up in logs.
         headers = {"Authorization": f"Bearer {(get_key(self._name) or '').strip()}"}
         address = f"{self._service.base_url}/chat/completions"

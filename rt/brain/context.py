@@ -1,0 +1,79 @@
+"""What every request takes along: the time, the user's notes and routines, and reminders that rang.
+
+Why it is written into the user's newest message, and not into RT's instructions: Ollama keeps the
+unchanged beginning of a conversation ready, and reading it again takes up to a minute on a laptop.
+Claude Code gets the instructions as a program argument, and Windows limits how long those can be.
+
+The conversation that RT remembers never contains any of this. So old times do not pile up, and a note
+that the user deletes is gone from the next request on.
+"""
+
+import json
+import math
+from datetime import datetime
+
+from rt.config import ProviderName, Routine
+from rt.notebook import Notebook
+from rt.safety import _plain
+
+MAX_RANG = 5  # Older reminders that nobody put away are not what the user is talking about.
+
+# How many bytes the lists may take, for AIs with little room. Everybody else gets everything.
+# Bytes and not letters, because a Gujarati letter takes about as much room as three English ones.
+# Measured with llama3.2:3b: 0.63 tokens for each byte of Gujarati, 0.2 for Hindi and English. All 40
+# notes and 10 routines at full length in Gujarati would need about 20,000 tokens.
+# - ollama: 8,192 tokens in all, see ollama.py. RT's instructions and actions take about 3,500, and what
+#   does not fit is cut off silently. This is at most 1,600 tokens, or 20 seconds of reading on a laptop.
+# - groq: 8,000 tokens a minute (https://console.groq.com/docs/rate-limits, checked 2026-12-26). It
+#   refuses anything longer, so a user with many notes would never get an answer.
+ROOM: dict[ProviderName, int] = {"ollama": 2_500, "groq": 5_000}
+
+
+def with_context(
+    text: str, name: ProviderName, notebook: Notebook, routines: list[Routine], now: datetime
+) -> str:
+    """Return the user's message with everything that this AI should know in front of it.
+
+    Every note and routine is one line of JSON. Its text stays inside quotes, so it cannot look like a
+    heading or like something the user says now.
+    """
+    lines = ["RT ADDS THIS (the user did not say it)", f"Now: {now:%A %Y-%m-%d %H:%M}"]
+    rang = [
+        {"text": each.text, "rang": f"{each.at:%Y-%m-%d %H:%M}"} for each in notebook.reminders if each.rang
+    ]
+    # The most useful list comes first, because the later ones get only the room that is left. What to do
+    # with a reminder that rang is written here and not in RT's instructions, because it is rarely needed.
+    lists = {
+        "These reminders rang, and the user has not put them away yet. When the user is done with one, use "
+        "reminder_done. When they want it again later, use set_reminder with exactly its text and "
+        "in_minutes": rang[-MAX_RANG:],
+        "Notes that the user asked RT to keep": [note.text for note in notebook.notes],
+        "Routines that the user wrote": [routine.model_dump() for routine in routines],
+    }
+    room = ROOM.get(name, math.inf)
+    for title, entries in lists.items():
+        kept: list[str] = []
+        # Newest first, because an old note is more likely to be out of date.
+        for entry in reversed(entries):
+            line = json.dumps(entry, ensure_ascii=False)
+            if len(line.encode()) > room:
+                break
+            room -= len(line.encode())
+            kept.insert(0, line)
+        if entries:
+            lines += [f"{title}:", *kept]
+        if left_out := len(entries) - len(kept):
+            # Otherwise the AI would claim that there is no such note.
+            lines.append(f"({left_out} more do not fit here. If the answer may be in them, say so.)")
+
+    lines += ["THE USER SAYS", text]
+    # Small models do not notice by themselves that a short message is the name of a routine. The window's
+    # "run" button also sends just the name. A name made only of signs, such as an emoji, is compared as
+    # it is, because without its signs nothing would be left.
+    said = _plain(text) or text.strip()
+    for routine in routines:
+        if said == (_plain(routine.name) or routine.name):
+            steps = json.dumps(routine.steps, ensure_ascii=False)
+            lines.append(f"(RT adds: this is the name of a routine. Do all of its steps now: {steps})")
+            break
+    return "\n".join(lines)

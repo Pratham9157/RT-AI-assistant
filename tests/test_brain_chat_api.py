@@ -1,7 +1,9 @@
 """Tests for the shared web adapter, using pretend servers. No network and no real keys."""
 
 import asyncio
+import base64
 import json
+from pathlib import Path
 
 import httpx
 import pytest
@@ -10,6 +12,7 @@ from rt.brain.chat_api import NO_SIGNATURE, SERVICES, ChatAPI
 from rt.brain.loop import Brain
 from rt.brain.provider import ProviderFailed
 from rt.config import Settings
+from rt.notebook import Notebook
 from rt.safety import SafetyGate
 from rt.tools import registry
 from rt.tools.registry import Risk, tool
@@ -124,7 +127,8 @@ def test_each_failure_moves_to_the_next_ai(case):
         ):
             ais = {"gemini": ChatAPI("gemini", broken), "groq": ChatAPI("groq", working)}
             settings = Settings(provider_order=["gemini", "groq"])
-            return await Brain(SafetyGate(emit), emit, settings, ais).handle("hi")
+            notebook = Notebook(Path("never-written.json"))
+            return await Brain(SafetyGate(emit), emit, settings, notebook, ais).handle("hi")
 
     assert asyncio.run(go()) == "Hello."
     sent = " ".join(event.model_dump_json() for event in events)
@@ -188,3 +192,39 @@ def test_ready_needs_a_key(monkeypatch):
     assert asyncio.run(ChatAPI("gemini", None).ready()) is True
     monkeypatch.setattr("rt.brain.chat_api.get_key", lambda name: None)
     assert asyncio.run(ChatAPI("gemini", None).ready()) is False
+
+
+@pytest.mark.parametrize(
+    ("name", "picture", "start", "model"),
+    [
+        ("gemini", b"\x89PNG\r\n", "data:image/png;base64,", SERVICES["gemini"].model),
+        ("xai", b"\xff\xd8\xff", "data:image/jpeg;base64,", SERVICES["xai"].model),
+        # Groq's usual model reads only text.
+        ("groq", b"\xff\xd8\xff", "data:image/jpeg;base64,", "qwen/qwen3.8-27b"),
+    ],
+)
+def test_a_picture_goes_to_a_model_that_can_see(name, picture, start, model):
+    """The picture travels inside the request, to the right model and without any actions."""
+    seen = []
+
+    def server(request):
+        """Record the request and describe the picture."""
+        seen.append(json.loads(request.content))
+        return answer(" A cat. ")
+
+    async def look(server):
+        """Ask about the picture."""
+        async with httpx.AsyncClient(transport=httpx.MockTransport(server)) as client:
+            return await ChatAPI(name, client).look("Be eyes.", "What is this?", picture)
+
+    assert asyncio.run(look(server)) == "A cat."
+    assert seen[0]["model"] == model and "tools" not in seen[0]
+    assert seen[0]["messages"][0] == {"role": "system", "content": "Be eyes."}
+    text, image = seen[0]["messages"][1]["content"]
+    assert text == {"type": "text", "text": "What is this?"} and image["type"] == "image_url"
+    assert image["image_url"]["url"].startswith(start)
+    assert base64.b64decode(image["image_url"]["url"].removeprefix(start)) == picture
+    # An empty answer or an error lets the next AI try.
+    for bad in (answer(" "), httpx.Response(429)):
+        with pytest.raises(ProviderFailed):
+            asyncio.run(look(lambda request, bad=bad: bad))

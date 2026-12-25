@@ -6,6 +6,7 @@ on its own. This file is the only place that decides what happens when.
 
 import asyncio
 from collections.abc import Awaitable
+from datetime import datetime, timedelta
 from typing import Protocol
 
 from rt.config import Settings
@@ -16,14 +17,19 @@ from rt.events import (
     ClientMessage,
     Error,
     Event,
+    ForgetNote,
     Listen,
     Message,
+    NotebookShown,
+    RemoveReminder,
     ResizeWindow,
     SendText,
+    SnoozeReminder,
     State,
     StateChanged,
     Stop,
 )
+from rt.notebook import Notebook, Reminder
 from rt.safety import SafetyGate, yes_or_no
 from rt.server import Hub
 
@@ -49,6 +55,23 @@ LOOK_AT_SCREEN = {
     "hi": "मुझे आपकी अनुमति चाहिए। कृपया स्क्रीन देखिए।",
     "en": "I need your permission. Please look at the screen.",
 }
+# What RT says when a reminder rings.
+REMIND = {"gu": "યાદ અપાવું છું: {}", "hi": "याद दिला दूँ: {}", "en": "Reminder: {}"}
+REMIND_LATE = {
+    "gu": "આ રિમાઇન્ડર ચૂકાઈ ગયું હતું: {}",
+    "hi": "यह रिमाइंडर छूट गया था: {}",
+    "en": "You missed this reminder: {}",
+}
+# On a locked PC, whoever hears it may not be the user. So RT does not say what it is about.
+REMIND_LOCKED = {
+    "gu": "તમારા માટે એક રિમાઇન્ડર છે.",
+    "hi": "आपके लिए एक रिमाइंडर है।",
+    "en": "You have a reminder.",
+}
+LATE = timedelta(minutes=5)  # From here on, a reminder counts as missed. The same as in ui/src/time.ts.
+TICK = 1  # Seconds between two looks at the clock.
+AFTER_PROBLEM = 60  # Seconds of rest, or a lasting problem would be told every second.
+MAX_TO_SAY = 3  # More reminders than this are only shown. Hearing a long list helps nobody.
 
 NO_MICROPHONE = (
     "RT could not open the microphone. Check that one is connected, and that Windows allows "
@@ -101,6 +124,9 @@ class PC(Protocol):
     def cancel_power(self) -> object:
         """Cancel a shutdown, restart or sleep that is counting down, if there is one."""
 
+    def chime(self) -> None:
+        """Play the short sound of a reminder, without waiting for its end."""
+
 
 def language_of(text: str) -> str:
     """Tell the language from the script, so RT asks its questions in the user's language."""
@@ -127,9 +153,9 @@ def describe_aloud(question: Approval) -> str | None:
 class App:
     """Decides what RT does when the user types, speaks, clicks or interrupts."""
 
-    def __init__(self, hub: Hub, settings: Settings, pc: PC) -> None:
+    def __init__(self, hub: Hub, settings: Settings, pc: PC, notebook: Notebook) -> None:
         """Prepare RT. connect() must be called before use, because the parts also need this object."""
-        self._hub, self._settings, self._pc = hub, settings, pc
+        self._hub, self._settings, self._pc, self._notebook = hub, settings, pc, notebook
         self.gate = SafetyGate(self.emit)
         self._request: asyncio.Task[None] | None = None  # The newest request, if any.
         self._working = asyncio.Lock()  # Held by the request being worked on, so two never overlap.
@@ -141,6 +167,9 @@ class App:
         self._microphone_open = False
         self._hearing = False  # True while a command or answer is expected from the microphone.
         self._state: State = "idle"  # What RT does apart from listening.
+        self._to_say: list[Reminder] = []  # Reminders that rang and were not said yet.
+        self._saying: str | None = None  # The id of the one being said now.
+        self._reminding: asyncio.Task[None] | None = None
 
     def connect(self, brain: Brain, speaker: Speaker, listener: Listener) -> None:
         """Add the parts that need this object to exist first."""
@@ -203,6 +232,14 @@ class App:
                 await self.listen()
             case ResizeWindow(small=small):
                 await asyncio.to_thread(self._pc.resize_window, small)  # Waits for the window.
+            case ForgetNote(id=note_id):
+                self._notebook.forget(note_id)
+            case RemoveReminder(id=reminder_id):
+                self._notebook.remove(reminder_id)
+                self._stop_saying(reminder_id)
+            case SnoozeReminder(id=reminder_id):
+                self._notebook.snooze(reminder_id)
+                self._stop_saying(reminder_id)
             case Stop():
                 # First of all, so a shutdown that is counting down cannot win the race.
                 self._pc.cancel_power()
@@ -282,6 +319,7 @@ class App:
     async def stop(self) -> None:
         """Go silent, stop listening and drop every request, closing any open question as "no"."""
         self._stop_hearing()  # First, so nothing said before Stop can start a request after it.
+        self._to_say.clear()  # The reminders stay in the window.
         self._speaker.stop()
         request = self._request
         if request and not request.done():
@@ -351,6 +389,68 @@ class App:
         if self._asking_aloud:
             self._asking_aloud.cancel()
             self._asking_aloud = None
+            self._speaker.stop()
+
+    # ---------- Reminders ----------
+
+    async def keep_time(self) -> None:
+        """Let reminders ring at their time, and keep the window's list right. Runs until RT ends."""
+        loop = asyncio.get_running_loop()
+        # Actions change the notebook in their own threads.
+        self._notebook.on_change = lambda: asyncio.run_coroutine_threadsafe(self._show_notebook(), loop)
+        await self._show_notebook()
+        while True:
+            try:
+                if rang := self._notebook.ring():
+                    await self._ring(rang)
+            except Exception as error:  # One problem must not silence every later reminder.
+                await self._hub.emit(Error(text=f"A reminder could not ring ({type(error).__name__})."))
+                await asyncio.sleep(AFTER_PROBLEM)
+            await asyncio.sleep(TICK)
+
+    async def _show_notebook(self) -> None:
+        """Send the window all notes and reminders, as they are now."""
+        await self._hub.emit(NotebookShown(notes=self._notebook.notes, reminders=self._notebook.reminders))
+
+    async def _ring(self, reminders: list[Reminder]) -> None:
+        """Bring the window forward, play a sound, and say the reminders as soon as RT is free."""
+        await asyncio.to_thread(self._pc.show_window)
+        self._pc.chime()
+        if self._settings.voice_replies:
+            self._to_say = [*self._to_say, *reminders][:MAX_TO_SAY]
+            if not self._reminding or self._reminding.done():
+                self._reminding = asyncio.create_task(self._say_reminders())
+
+    async def _say_reminders(self) -> None:
+        """Say what rang, one by one, but never while the user speaks or waits for a request.
+
+        A new request makes RT silent and is worked on first. The rest is said after it.
+        """
+        while self._to_say:
+            if self._hearing or (self._request and not self._request.done()):
+                await asyncio.sleep(0.2)
+                continue
+            reminder = self._to_say.pop(0)
+            async with self._working:  # A request that arrives now begins when RT is silent.
+                # The user may have put it away while RT was busy.
+                if not any(each.id == reminder.id and each.rang for each in self._notebook.reminders):
+                    continue
+                language = language_of(reminder.text)
+                if self._pc.is_locked():
+                    words = REMIND_LOCKED[language]
+                    self._to_say.clear()  # They would all sound the same.
+                else:
+                    late = datetime.now() - reminder.at > LATE
+                    words = (REMIND_LATE if late else REMIND)[language].format(reminder.text)
+                self._saying = reminder.id
+                await self._show("speaking")
+                await self._speak(words)
+                self._saying = None
+                await self._show("idle")
+
+    def _stop_saying(self, reminder_id: str) -> None:
+        """Go silent when the user puts away the reminder that RT is saying."""
+        if self._saying == reminder_id:
             self._speaker.stop()
 
     # ---------- The microphone ----------

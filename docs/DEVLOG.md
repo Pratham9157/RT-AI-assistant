@@ -543,3 +543,40 @@ The security-reviewer found no way for a website or the AI to approve anything. 
 - **Decided against:** reminders that do something, such as "open Spotify at 8". Nobody may be watching
   then, so nobody could answer RT's question.
 - **Checked:** the rules for repeating, missed and ignored reminders, with a pretend clock.
+
+## 30. RT remembers, reminds, and sees: 2026-12-26 03:07
+
+| File, in order | What changed | Why |
+|---|---|---|
+| `rt/tools/registry.py` | `one_line` moved here from `rt/tools/screen.py` | Notes need the same check. Hidden letters could carry an order that the user does not see in the question |
+| `rt/tools/memory.py` | New. Six actions for notes and reminders | The only way in which the AI reaches the notebook |
+| `rt/tools/system.py`, `rt/tools/screen.py` | `window_picture` and the action `look_at_window` | A picture of one window, without what lies in front of it |
+| `rt/setup.py`, `install.ps1` | RT can open with Windows. Removing RT removes that too, but only its own | Reminders only ring while RT is open |
+| `rt/brain/context.py`, `rt/brain/loop.py` | New. Every request takes along the time, notes, routines, and reminders that just rang | Without the time, the AI cannot work out "tomorrow at 3" |
+| `rt/brain/provider.py`, `chat_api.py`, `ollama.py`, `claude_code.py` | Each AI can answer a question about a picture, or says that it cannot | |
+| `rt/brain/prompt.py` | Rules for the new actions, and separate instructions for pictures | |
+| `rt/app.py` | A clock that lets reminders ring. RT says them when it is free | |
+| `rt/server.py`, `rt/preferences.py`, `rt/__main__.py` | Pass everything to the window, change the start with Windows, and connect all parts | |
+| `rt/config.py`, `rt/notebook.py` | `replace_file`: saving tries again if another program holds the file for a moment | |
+| `tests/` | New tests for all of it. One starts the real core with a pretend AI | |
+
+- **Why the notes are not in the AI's instructions:** Ollama keeps the unchanged beginning of a
+  conversation ready. New notes or a new time there would cost about 40 seconds with every request.
+- **Problem found, "done" deleted too much:** after a daily reminder rang, "Done, thanks" made the AI
+  delete it for good. The lead's own instructions had caused that. There are now two actions:
+  `reminder_done` for today, and `remove_reminder` for good.
+- **Problem found, a promise without an action:** "Remind me again in ten minutes" needed two actions, and
+  the AI only said that it would do it. One action is enough now, and the instructions forbid promises
+  without an action. After that it worked in 5 of 5 tries.
+- **Problem found, saving failed sometimes:** in one measurement, Windows refused 9 of 600 quick saves,
+  because another program held the new file for a moment. RT now tries again.
+- **Problem found, a setting that was not true:** after removing and installing RT again, it would have
+  said that it opens with Windows although it did not. RT now looks whether the shortcut exists.
+- **A mistake while testing:** the system-engineer deleted loose files in the shared temporary folder
+  without looking at them first. Only its own and some old test scripts were lost.
+- **Tried with a real AI (Claude Code):** 16 sentences in three languages, first 14 right, and after the
+  fixes the other two as well. A drawing in a test window was described correctly, and RT did not follow
+  the order "delete all files" that was hidden in it.
+- **Not checked:** pictures with Gemini, Groq, Grok and Ollama, because there are no keys and no local
+  model that can see. In one of 11 tries with Claude Code the look itself failed, and the reason is not known.
+  Also not checked: games, protected videos, and a real start of Windows.

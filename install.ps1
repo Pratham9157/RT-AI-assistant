@@ -8,7 +8,8 @@ Installs RT for the current user, or removes it. It changes nothing for other us
 
 What it creates: the program in %LOCALAPPDATA%\Programs, a shortcut in the Start menu, and an entry in
 the list of installed apps. RT itself keeps its settings in %APPDATA%\RT and its speech models in
-%LOCALAPPDATA%\RT.
+%LOCALAPPDATA%\RT. If the user lets RT open with Windows, RT makes one more shortcut, in the Startup
+folder. Updating keeps it, and removing RT deletes it.
 
 This file uses only plain English letters, because Windows PowerShell 5 misreads others.
 #>
@@ -182,6 +183,16 @@ function Install-RT {
 
 # ---------- Removing ----------
 
+# Deletes the shortcut that opens RT with Windows, but only if it starts the RT that is being removed.
+# Every copy of RT uses the same name for it: see start_with_windows in rt/setup.py.
+function Remove-FromStartup([string]$File) {
+    if (-not (Test-Path -LiteralPath $File)) { return }
+    # Not WScript.Shell, because it misreads folder names in Hindi or Gujarati.
+    $place = (New-Object -ComObject Shell.Application).NameSpace((Split-Path $File))
+    $target = $place.ParseName((Split-Path $File -Leaf)).GetLink.Path
+    if ($target -eq "$folder\Scripts\pythonw.exe") { Remove-Item -LiteralPath $File }
+}
+
 # Removes RT, and its data if the user wants that.
 function Uninstall-RT {
     Assert-OurFolder
@@ -200,6 +211,7 @@ function Uninstall-RT {
     }
     # The list of installed apps comes last, so RT can be removed again if something here fails.
     if (Test-Path -LiteralPath $shortcut) { Remove-Item -LiteralPath $shortcut }
+    Remove-FromStartup "$([Environment]::GetFolderPath('Startup'))\RT assistant.lnk"
     Set-Location -LiteralPath $env:SystemRoot  # Windows cannot delete the folder one is working in.
     Remove-Item -LiteralPath $folder -Recurse -Force
     if (Test-Path -LiteralPath $entry) { Remove-Item -LiteralPath $entry -Recurse }
