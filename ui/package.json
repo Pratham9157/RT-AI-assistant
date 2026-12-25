@@ -8,7 +8,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:layout": "node --test layout.test.mjs"
   },
   "dependencies": {
     "motion": "^15.0.3",
@@ -22,6 +23,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
     "jsdom": "^28.1.0",
+    "playwright-core": "^1.66.1",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",

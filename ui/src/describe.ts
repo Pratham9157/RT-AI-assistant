@@ -33,6 +33,7 @@ const TITLES: Record<string, string> = {
   type_text: 'Typing into {control} in {window}',
   type_and_enter: 'Typing into {control} in {window}, then Enter',
   scroll: 'Scrolling {window}: {to}',
+  look_at_window: 'Looking at {name^}',
   // Web
   search_web: 'Searching the web for {query}',
   open_website: 'Opening {url}',
@@ -50,6 +51,13 @@ const TITLES: Record<string, string> = {
   delete_file: 'Moving {path} to the Recycle Bin',
   preview_organise_folder: 'Planning how to organise {folder}',
   organise_folder: 'Organising {folder}',
+  // Notes and reminders
+  remember: 'Remembering: {text}',
+  forget: 'Forgetting: {text}',
+  set_reminder: 'Setting a reminder: {text}',
+  list_reminders: 'Checking your reminders',
+  reminder_done: 'Putting away the reminder: {text}', // One that repeats rings again.
+  remove_reminder: 'Deleting the reminder for good: {text}',
 }
 
 /** Shorten one argument for a title. The card's details always hold the full value. */

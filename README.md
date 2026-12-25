@@ -64,7 +64,9 @@ A Groq or Gemini key should also make RT understand speech better. Without one, 
 - **Reminders:** once, daily, on weekdays or weekly. RT comes forward, plays a sound and says them. They ring only while RT is open. What you missed rings when it opens again, and RT can open by itself when Windows starts.
 - **Routines:** give several steps one name, such as "Good night: mute the sound, then lock the PC". Start one by saying its name, typing it, or with one click.
 
-The Notebook button shows all of it, and deletes what you no longer want. Your notes and reminders are in one file on your PC. Your notes and routines go to the AI with every request, so do not store passwords in them.
+![A reminder rings, and the letters show its time](ui/screenshots/full-12-reminder.png)
+
+The Notebook button, beside Settings, shows all of it, and deletes what you no longer want. Your notes and reminders are in one file on your PC. Your notes and routines go to the AI with every request, so do not store passwords in them.
 
 ## Let it see
 
@@ -135,7 +137,10 @@ Add `--text-only` to start without the microphone and voice.
 cd ui
 npx vitest run
 npm run build
+npm run test:layout
 ```
+
+The last one opens the window in an invisible Microsoft Edge, and makes sure that "Yes" never lies where you may click by accident.
 
 **Work on the window without the core:** run `npm run dev` in `ui` and add `?demo` to the address it shows.
 

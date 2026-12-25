@@ -1,9 +1,9 @@
 /**
- * The rules behind the Settings screen: which AI is used, and which wake words are allowed.
+ * The rules behind the settings: which AI is used, and which wake words and routines are allowed.
  *
  * They are kept apart from the page, so each rule can be read and tested on its own.
  */
-import type { ProviderName, SettingsShown } from './events'
+import type { ProviderName, Routine, SettingsShown } from './events'
 
 /** The names people know the AIs by. */
 export const PROVIDER_NAMES: Record<ProviderName, string> = {
@@ -28,16 +28,32 @@ export function moved(order: ProviderName[], name: ProviderName, by: -1 | 1): Pr
 
 // The core's own limits, in rt/config.py. It would refuse more, so the window checks first.
 export const MOST_WORDS = 10
-const MOST_LETTERS = 40
+export const MOST_ROUTINES = 10
+const MOST_LETTERS = 40 // Of a wake word or the name of a routine.
+const MOST_STEPS = 400 // The letters of a routine's steps.
+
+/** Count by character, as the core does. An emoji is one, although JavaScript stores it as two. */
+const lettersOf = (text: string) => [...text].length
+
+/** Capital letters make no difference when speaking, so "rt" and "RT" are the same. */
+const same = (one: string, other: string) => one.normalize().toLowerCase() === other.normalize().toLowerCase()
 
 /** Say why a wake word cannot be added, or return '' if it can. */
 export function wordProblem(word: string, others: string[], most = Infinity): string {
-  const letters = [...word].length // Counted by character, as the core does.
-  /** Capital letters make no difference when speaking, so "rt" and "RT" are the same word. */
-  const plain = (text: string) => text.normalize().toLowerCase()
+  const letters = lettersOf(word)
   if (letters === 0) return 'Type a word first.'
   if (letters > MOST_LETTERS) return `Too long: ${letters} of ${MOST_LETTERS} characters.`
-  if (others.some((other) => plain(other) === plain(word))) return `“${word}” is already in this list.`
+  if (others.some((other) => same(other, word))) return `“${word}” is already in this list.`
   if (others.length >= most) return `This list is full. It can hold ${most} words, so remove one first.`
+  return ''
+}
+
+/** Say why a routine cannot be saved beside the others, or return '' if it can. */
+export function routineProblem({ name, steps }: Routine, others: Routine[]): string {
+  if (!name) return 'Give the routine a name first.'
+  if (lettersOf(name) > MOST_LETTERS) return `The name is too long: ${lettersOf(name)} of ${MOST_LETTERS} characters.`
+  if (others.some((other) => same(other.name, name))) return `There is already a routine called “${name}”.`
+  if (!steps) return 'Write what RT should do.'
+  if (lettersOf(steps) > MOST_STEPS) return `The steps are too long: ${lettersOf(steps)} of ${MOST_STEPS} characters.`
   return ''
 }

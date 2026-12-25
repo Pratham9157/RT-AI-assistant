@@ -1,57 +1,36 @@
 /**
  * The Settings screen, which also welcomes a new user.
  *
- * It covers the window, but the orb stays visible beside it when there is room, and spells the wake
- * word that is being recorded. Every change is sent at once, so there is nothing to save at the end.
- *
- * It is a native modal dialog like the approval. The browser puts the newest dialog on top, so a
- * question that arrives while this screen is open always wins, and gives the focus back afterwards.
+ * Every change is sent at once, so there is nothing to save at the end. While a wake word is being
+ * recorded, the orb beside this screen spells it.
  */
-import { useEffect, useLayoutEffect, useRef, type Dispatch, type KeyboardEvent, type ReactNode, type RefObject, type SyntheticEvent } from 'react'
-import type { ClientMessage } from '../events'
-import { FailedIcon, MicIcon } from '../icons'
+import { useEffect, type Dispatch, type RefObject } from 'react'
+import type { ClientMessage, Settings } from '../events'
 import { settingsNow, type Edits, type Input, type WindowState } from '../state'
 import { AiSettings } from './AiSettings'
+import { Switch } from './controls'
+import { Screen, type ScreenFrame } from './Screen'
 import { VoiceSettings } from './VoiceSettings'
 
 interface SettingsScreenProps {
   state: WindowState
   connected: boolean
   demo: boolean
-  notices: ReactNode // Connection trouble and problems, which would be hidden behind this screen.
-  gear: RefObject<HTMLButtonElement | null> // Gets the focus when this screen closes.
+  frame: ScreenFrame
   meter: RefObject<HTMLProgressElement | null>
   send: (message: ClientMessage) => boolean
   dispatch: Dispatch<Input>
+  onEdit: (edits: Edits) => void // Changes some settings.
 }
 
 /** The whole screen. App.tsx shows it only when the core has sent the settings. */
-export function SettingsScreen({ state, connected, demo, notices, gear, meter, send, dispatch }: SettingsScreenProps) {
-  const dialog = useRef<HTMLDialogElement>(null)
-  const title = useRef<HTMLHeadingElement>(null)
+export function SettingsScreen({ state, connected, demo, frame, meter, send, dispatch, onEdit }: SettingsScreenProps) {
   const shown = settingsNow(state)!
   const welcome = state.screen === 'welcome'
   const recording = state.recording?.status === 'speak'
 
-  // Open above the window, which the browser then disables. The title gets the focus, so a screen
-  // reader says where the user is, and pressing Enter by accident changes nothing.
-  useLayoutEffect(() => {
-    const element = dialog.current!
-    element.showModal()
-    title.current!.focus()
-    return () => {
-      element.close()
-      gear.current?.focus()
-    }
-  }, [])
-
   // The core now checks again which AIs are ready, because the user may just have installed one.
   useEffect(() => void send({ type: 'open_settings' }), [])
-
-  /** Change some settings. The rest is sent along, including changes made a moment ago. */
-  function edit(edits: Edits): void {
-    if (send({ type: 'save_settings', settings: { ...shown.settings, ...edits } })) dispatch({ kind: 'edited', edits })
-  }
 
   /** Forget a recorded wake word. */
   function deleteWord(name: string): void {
@@ -77,112 +56,72 @@ export function SettingsScreen({ state, connected, demo, notices, gear, meter, s
     dispatch({ kind: 'screen', screen: null })
   }
 
-  /** Escape cancels a recording first, and closes the screen when nothing is being recorded. */
-  function escape(event: SyntheticEvent): void {
-    event.preventDefault() // React removes the dialog, not the browser.
-    if (recording) stop()
-    else close()
-  }
-
-  /** Handle the Escape key, unless it is held down or belongs to a word being typed. */
-  function keyDown(event: KeyboardEvent): void {
-    if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
-    if (event.repeat) event.preventDefault()
-    else escape(event)
-  }
-
   return (
-    <dialog
-      ref={dialog}
-      aria-labelledby="settings-title"
-      onKeyDown={keyDown}
-      onCancel={escape}
-      // During a question this screen fades out, because the orb's question mark appears behind it.
-      className={`flex h-dvh max-h-none w-full max-w-none flex-col bg-dye text-ivory transition-opacity duration-300 backdrop:bg-transparent lg:bg-transparent ${
-        state.questions.length > 0 ? 'opacity-0' : ''
-      }`}
+    <Screen
+      {...frame}
+      name={welcome ? 'Welcome to RT' : 'Settings'}
+      closing={welcome ? 'Close the welcome' : 'Close Settings'}
+      onClose={close}
+      onEscape={recording ? stop : close} // Escape cancels a recording first.
     >
-      <header className="flex items-center gap-4 border-b border-seam px-8 py-4 compact:gap-2 compact:px-3 compact:py-2">
-        <h2
-          id="settings-title"
-          ref={title}
-          tabIndex={-1}
-          className="wide shrink-0 text-2xl leading-tight font-bold outline-none compact:text-base"
-        >
-          {welcome ? 'Welcome to RT' : 'Settings'}
-        </h2>
-        {/* The orb may be hidden here, and the user must always know when RT listens. It is not read
-            aloud during a recording, because RT could record the screen reader's voice. */}
-        <p role={recording ? undefined : 'status'} className="flex min-w-0 flex-1 items-center gap-2 text-saffron compact:text-sm">
-          {state.rt === 'listening' && (
-            <>
-              <MicIcon className="size-5 shrink-0" />
-              <span>
-                Listening<span className="compact:sr-only">. The microphone is on.</span>
-              </span>
-            </>
-          )}
+      {demo && <p className="text-saffron">Demo: nothing is really saved. Please do not enter a real key.</p>}
+      {welcome && (
+        <p className="text-lg compact:text-base">
+          RT works in Hindi, Gujarati and English. To begin, it needs one AI from this list. Everything else can wait,
+          and the gear button brings you back here.
         </p>
+      )}
+      {/* Without the core nothing can be saved, so the controls are turned off until it is back. */}
+      <fieldset disabled={!connected} className="contents">
+        <AiSettings
+          shown={shown}
+          problems={state.problems}
+          onEdit={onEdit}
+          onKey={(provider, key) => send({ type: 'save_key', provider, key })}
+        />
+        <VoiceSettings
+          shown={shown}
+          recording={state.recording}
+          meter={meter}
+          onEdit={onEdit}
+          onRecord={record}
+          onStop={stop}
+          onDelete={deleteWord}
+        />
+        <PcSettings settings={shown.settings} onEdit={onEdit} />
+      </fieldset>
+      {welcome && (
         <button
           type="button"
           onClick={close}
-          aria-label={welcome ? 'Close the welcome' : 'Close Settings'}
-          title="Close"
-          className="grid size-10 shrink-0 place-items-center rounded-full border border-thread hover:bg-raised compact:size-8"
+          className="min-h-12 rounded-md bg-ivory px-6 text-lg font-semibold text-dye hover:bg-white"
         >
-          <FailedIcon />
+          Start using RT
         </button>
-      </header>
+      )}
+    </Screen>
+  )
+}
 
-      <div className="min-h-0 flex-1 lg:grid lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-        <div data-orb-slot aria-hidden className="hidden lg:block" />
-        <div className="flex h-full min-h-0 flex-col">
-          {/* Above the scrolling part, so a problem is seen wherever the user is. Only a visible notice
-              has an icon, and only then does it need space around it. */}
-          <div className="mx-auto flex w-full max-w-2xl flex-col gap-2 has-[svg]:py-3 compact:px-3 compact:has-[svg]:py-2">
-            {notices}
-          </div>
-          {/* `relative` keeps hidden texts for screen readers inside, or they would stretch the dialog. */}
-          <div className="relative min-h-0 flex-1 overflow-y-auto px-8 py-6 compact:px-3 compact:py-3">
-            <div className="mx-auto flex max-w-2xl flex-col gap-8 compact:gap-6">
-              {demo && <p className="text-saffron">Demo: nothing is really saved. Please do not enter a real key.</p>}
-              {welcome && (
-                <p className="text-lg compact:text-base">
-                  RT works in Hindi, Gujarati and English. To begin, it needs one AI from this list. Everything else can
-                  wait, and the gear button brings you back here.
-                </p>
-              )}
-              {/* Without the core nothing can be saved, so the controls are turned off until it is back. */}
-              <fieldset disabled={!connected} className="contents">
-                <AiSettings
-                  shown={shown}
-                  problems={state.problems}
-                  onEdit={edit}
-                  onKey={(provider, key) => send({ type: 'save_key', provider, key })}
-                />
-                <VoiceSettings
-                  shown={shown}
-                  recording={state.recording}
-                  meter={meter}
-                  onEdit={edit}
-                  onRecord={record}
-                  onStop={stop}
-                  onDelete={deleteWord}
-                />
-              </fieldset>
-              {welcome && (
-                <button
-                  type="button"
-                  onClick={close}
-                  className="min-h-12 rounded-md bg-ivory px-6 text-lg font-semibold text-dye hover:bg-white"
-                >
-                  Start using RT
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
-    </dialog>
+/** What RT may see on this PC, and when it opens. */
+function PcSettings({ settings, onEdit }: { settings: Settings; onEdit: (edits: Edits) => void }) {
+  return (
+    <section aria-labelledby="pc-title" className="flex flex-col gap-6">
+      <h3 id="pc-title" className="text-2xl font-semibold compact:text-xl">
+        This PC
+      </h3>
+      <Switch
+        label="Let RT see windows"
+        about="When a window has no text that RT can read, such as a photo or a game, RT sends a picture of that window to the AI. The picture can show private things. RT never sends the whole screen."
+        on={settings.pictures_enabled}
+        onChange={(on) => onEdit({ pictures_enabled: on })}
+      />
+      <Switch
+        label="Open RT when Windows starts"
+        about="RT opens by itself in the taskbar after you sign in. Reminders ring only while RT is open."
+        on={settings.start_with_windows}
+        onChange={(on) => onEdit({ start_with_windows: on })}
+      />
+    </section>
   )
 }

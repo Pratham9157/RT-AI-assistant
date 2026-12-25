@@ -202,6 +202,11 @@ rooms still need testing.
   button beside Settings switches between them, and the full window returns to its earlier place.
   On a screen with little room, such as 1920 x 1080 at 200 % scaling, the full window is already
   so low that it shows the small layout. The button then cannot offer the always-on-top window.
+- **A reminder takes the stage.** While RT is idle, the letters form the time of the reminder that rang.
+  Its buttons are at the top right, away from Stop and from "Yes". The Notebook, beside Settings, shows
+  reminders, notes and routines.
+- **"Yes" is measured.** `npm run test:layout` opens a real browser in 81 window sizes and fails if
+  "Yes" covers another button, or if a click in the first half second counts.
 - **Readable first.** Keyboard control, reduced-motion support, strong contrast, and
   fonts made for Devanagari and Gujarati.
 - Watermelon UI, Motion Primitives, Manus and Haikei were suggested as inspiration. RT contains no

@@ -39,8 +39,10 @@ function timeFor(phrase: string): number {
 function usePhrase(look: Look, line: Line | undefined): string {
   const [phrase, setPhrase] = useState('')
   const seen = useRef(0) // The key of the newest line already handled.
+  const spoken = useRef(0) // The key of the newest line that RT has said aloud.
   const key = line?.key
-  const voicing = look === 'speaking' && line?.role === 'rt'
+  // RT also speaks when a reminder rings. Then it does not say the newest line again.
+  const voicing = look === 'speaking' && line?.role === 'rt' && line.key !== spoken.current
   useEffect(() => {
     if (!line) return
     // RT stopped speaking, so its words must not start again from the beginning.
@@ -59,7 +61,10 @@ function usePhrase(look: Look, line: Line | undefined): string {
       if (current) timer = setTimeout(step, timeFor(current))
     }
     step()
-    return () => clearTimeout(timer)
+    return () => {
+      clearTimeout(timer)
+      if (voicing) spoken.current = line.key
+    }
     // `line` itself is left out: its key already says when it is a different line.
   }, [key, voicing])
   return phrase
@@ -69,16 +74,18 @@ interface OrbProps {
   look: Look
   line: Line | undefined // The newest line of conversation.
   word: string | undefined // Spelled instead of the conversation, while a wake word is recorded.
+  time: string | undefined // Of the reminder that rang, if there is one.
   layout: string // Changes whenever something appears that moves the orb, so a still orb can redraw.
   handle: RefObject<OrbHandle | null> // Gives the app a direct way to report loudness.
 }
 
 /** The orb's canvas. */
-export function Orb({ look, line, word, layout, handle }: OrbProps) {
+export function Orb({ look, line, word, time = '', layout, handle }: OrbProps) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const [ready, setReady] = useState<'loading' | 'yes' | 'no'>('loading')
-  const spoken = usePhrase(look, line)
-  const phrase = word ?? spoken
+  const said = usePhrase(look, line)
+  // A reminder shows its time, like a clock, also while RT says it aloud. Everything new comes first.
+  const phrase = word ?? (said || (look === 'ringing' || look === 'speaking' ? time : ''))
 
   // Start the orb once its fonts are loaded. Otherwise the letters would be drawn in a wrong font.
   useEffect(() => {

@@ -3,10 +3,11 @@
  *
  * - The exact action and every argument are shown as plain text, with invisible characters marked.
  * - "No" has the focus, so pressing Enter by accident never approves anything.
- * - "Yes" is never where Stop, the microphone or Send was. In a small window the question covers
- *   them, and someone who aims for Stop must not say yes. "No" fills the bottom, "Yes" is above it.
+ * - "Yes" is never where Stop, the microphone, Send, or a reminder's buttons were. In a small window
+ *   the question covers them, and someone who aims for Stop must not say yes. "No" fills the bottom,
+ *   "Yes" is above it. `npm run test:layout` checks this in a real browser.
  * - Clicks are ignored for half a second when the question appears or its buttons move, because the
- *   user may have aimed at something else.
+ *   user may have aimed at something else. See useStill.ts.
  * - Escape means no. Silence means no.
  *
  * The core makes the final decision. This window only reports what the user chose.
@@ -16,9 +17,7 @@ import { nameOfTool } from '../describe'
 import { AlertIcon } from '../icons'
 import type { Question } from '../state'
 import { reveal } from '../text'
-
-/** How long clicks are ignored after the buttons appear or move, in milliseconds. */
-export const GUARD = 500
+import { useStill } from './useStill'
 
 /** Why RT is asking, in plain words. */
 const REASONS: Record<Question['reason'], string> = {
@@ -33,15 +32,15 @@ interface ApprovalProps {
   listening: boolean // True while the microphone is on.
   demo: boolean
   onAnswer: (id: string, approved: boolean) => void
+  children?: ReactNode // The texts for screen readers. They only hear what is inside the open dialog.
 }
 
 /** One question. Give it key={question.id}, so each question starts with a fresh half second. */
-export function Approval({ question, others, listening, demo, onAnswer }: ApprovalProps) {
+export function Approval({ question, others, listening, demo, onAnswer, children }: ApprovalProps) {
   const dialog = useRef<HTMLDialogElement>(null)
   const no = useRef<HTMLButtonElement>(null)
   const buttons = useRef<HTMLDivElement>(null)
-  const stillSince = useRef(Infinity) // Infinity means "not on screen here yet", so no click counts.
-  const [still, setStill] = useState(false) // The same for the eye: the buttons are faint at first.
+  const { ready, early } = useStill(buttons)
   const answered = useRef(false)
   const secondsLeft = useSecondsLeft(question.deadline)
   const expired = secondsLeft <= 0
@@ -54,27 +53,6 @@ export function Approval({ question, others, listening, demo, onAnswer }: Approv
     return () => element.close() // Gives the focus back to where it was.
   }, [])
 
-  // Start the half second only when the buttons have really been drawn, and again each time they
-  // move, for example because the window was resized. A hidden window draws nothing, so a click made
-  // while bringing it back cannot count either.
-  useLayoutEffect(() => {
-    let before = ''
-    let frame = requestAnimationFrame(function look() {
-      const { x, y, width, height } = buttons.current!.getBoundingClientRect()
-      const place = [x, y, width, height].join()
-      if (place !== before) {
-        stillSince.current = Infinity // The new place is drawn only after this function.
-        setStill(false)
-      } else if (stillSince.current === Infinity) {
-        stillSince.current = performance.now()
-        setStill(true)
-      }
-      before = place
-      frame = requestAnimationFrame(look)
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [])
-
   /** Report the answer once. */
   function answer(approved: boolean): void {
     if (answered.current) return
@@ -84,15 +62,13 @@ export function Approval({ question, others, listening, demo, onAnswer }: Approv
 
   /** Handle a click on Yes or No, unless it came too early or too late. */
   function click(event: MouseEvent, approved: boolean): void {
-    // timeStamp is when the user clicked. The current time could be later if the PC is busy.
-    if (event.timeStamp - stillSince.current < GUARD) return
+    if (early(event)) return
     // Checked again here because the shown seconds can be a moment behind.
     if (approved && performance.now() >= question.deadline) return
     answer(approved)
   }
 
   const args = Object.entries(question.args)
-  const ready = still ? 'arming' : 'opacity-25' // Shows that clicks do not count yet.
   return (
     <dialog
       ref={dialog}
@@ -159,6 +135,7 @@ export function Approval({ question, others, listening, demo, onAnswer }: Approv
           </button>
         </div>
       </div>
+      {children}
     </dialog>
   )
 }

@@ -17,6 +17,7 @@ const LABELS: Record<Look, string> = {
   acting: 'Working',
   asking: 'Needs your answer',
   speaking: 'Speaking',
+  ringing: 'Reminder',
   offline: 'Disconnected',
 }
 
@@ -123,11 +124,17 @@ function Notice({ children }: { children: ReactNode }) {
   )
 }
 
-/** Text only for screen readers: replies, finished actions, and when the microphone turns on. */
+/**
+ * Text only for screen readers: replies, finished actions, reminders, and when the microphone turns on.
+ *
+ * An open dialog hides everything outside it from screen readers, so App.tsx puts this inside the
+ * topmost one. What was there before it moved has been read already, and is left out.
+ */
 export function Announcer({ announcements, langOf }: { announcements: Announcement[]; langOf: (text: string) => string }) {
+  const [read] = useState(announcements.at(-1)?.key ?? 0)
   return (
     <div role="log" aria-live="polite" className="sr-only">
-      {announcements.map((item) => (
+      {announcements.filter((item) => item.key > read).map((item) => (
         <p key={item.key} lang={langOf(item.text)}>
           {item.text}
         </p>

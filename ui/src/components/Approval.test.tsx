@@ -8,7 +8,8 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { Question } from '../state'
-import { Approval, GUARD } from './Approval'
+import { Approval } from './Approval'
+import { GUARD } from './useStill'
 
 let root: Root
 const onAnswer = vi.fn()

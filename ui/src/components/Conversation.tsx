@@ -67,7 +67,7 @@ const EXAMPLES = ['ક્રોમ ખોલો', 'आवाज़ थोड़�
 /** Shown at first use, so an empty window explains what to do. */
 function Examples({ onTry }: { onTry: (text: string) => void }) {
   return (
-    <div>
+    <div className="min-h-0 overflow-y-auto">
       <p className="text-lg">Ask in Hindi, Gujarati or English. For example:</p>
       <ul className="mt-3 flex flex-col items-start gap-2">
         {EXAMPLES.map((text) => (

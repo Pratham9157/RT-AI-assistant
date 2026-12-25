@@ -580,3 +580,32 @@ The security-reviewer found no way for a website or the AI to approve anything. 
 - **Not checked:** pictures with Gemini, Groq, Grok and Ollama, because there are no keys and no local
   model that can see. In one of 11 tries with Claude Code the look itself failed, and the reason is not known.
   Also not checked: games, protected videos, and a real start of Windows.
+
+## 31. The Notebook, ringing reminders, and a test for "Yes": 2026-12-26 03:13
+
+| File, in order | What changed | Why |
+|---|---|---|
+| `ui/package.json` | `playwright-core`, only for development, and the command `test:layout` | It controls the Edge that Windows already has, so nothing is downloaded |
+| `ui/src/time.ts` | New. "Tomorrow, 15:00", "Every Monday", "Missed" | |
+| `ui/src/state.ts`, `describe.ts`, `icons.tsx`, `settings.ts` | The window knows the notebook, the new actions, and the rules for routines | |
+| `ui/src/components/useStill.ts` | New. The half second in which clicks do not count, moved here from `Approval.tsx` | Questions, reminders and the Notebook share it |
+| `ui/src/components/Ringing.tsx` | New. Reminders that rang, with "In 10 minutes" and "Done" | |
+| `ui/src/components/Screen.tsx` | New. The frame that Settings and the Notebook share | |
+| `ui/src/components/NotebookScreen.tsx`, `Routines.tsx` | New. Reminders, notes and routines | |
+| `ui/src/components/SettingsScreen.tsx` | "Let RT see windows" and "Open RT when Windows starts" | |
+| `ui/src/App.tsx`, `Status.tsx`, `Approval.tsx`, `CommandBar.tsx`, `Conversation.tsx` | The Notebook button, the reminders, and small corrections for low windows | |
+| `ui/src/orb/engine.ts`, `Orb.tsx` | The letters form the time while a reminder rings | |
+| `ui/src/demo.ts`, `demoNotebook.ts`, `demoSettings.ts`, `main.tsx` | The demo knows all of it. New: `?demo=ringing` and `?demo=question` | |
+| `ui/layout.test.mjs` | New. Closes the gap that entry 28 named | |
+| `ui/src/*.test.*`, `ui/screenshots/` | New tests, 35 pictures taken again, 15 new ones | |
+| `.github/workflows/checks.yml` | The window is now checked on Windows, with the layout test | |
+
+- **Decided:** a window that comes forward by itself can meet a click that was meant for something else.
+  So the reminder never takes the keyboard, its buttons are away from all others, and clicks count only
+  after it has been still for half a second.
+- **Problems found:** the layout test caught at once that "Done" was hidden in the small window. Holding
+  Enter on "Done" could have sent a half-typed command. Escape lost the words of a new routine.
+- **Checked:** with "Yes" and "No" swapped, or without the half second, the layout test fails. 18 of 19
+  accessibility scans found nothing. The other one is about Windows' high-contrast colours and looks like
+  a false alarm, but nobody has looked at it on a real screen.
+- **Not checked:** a real screen reader, and the test on GitHub's machines.

@@ -23,6 +23,14 @@ export function pretendSettings(send: (event: RtEvent) => void, kind: string) {
       voice_replies: true,
       voice: 'female',
       language: 'auto',
+      routines: newUser
+        ? []
+        : [
+            { name: 'Good night', steps: 'Pause the music, set the volume to 20 and lock the PC' },
+            { name: 'કામ શરૂ', steps: 'ક્રોમમાં મારો ઈમેલ ખોલો અને વોલ્યુમ બંધ કરો' },
+          ],
+      pictures_enabled: false,
+      start_with_windows: false,
     },
     ready: { claude_code: true, gemini: !newUser, groq: false, xai: false, ollama: false },
     recorded_words: newUser ? [] : ['દોસ્ત'],

@@ -1,7 +1,7 @@
 /** Tests for the rules behind the Settings screen. */
 import { expect, test } from 'vitest'
 import type { ProviderName } from './events'
-import { MOST_WORDS, moved, wordProblem } from './settings'
+import { MOST_WORDS, moved, routineProblem, wordProblem } from './settings'
 
 test('moving an AI swaps it with its neighbour, and nothing falls off either end', () => {
   const order: ProviderName[] = ['claude_code', 'gemini', 'groq']
@@ -26,4 +26,15 @@ test('a wake word cannot be added twice or to a full list', () => {
   const full = Array.from({ length: MOST_WORDS }, (_, i) => `word ${i}`)
   expect(wordProblem('one more', full, MOST_WORDS)).toContain('full')
   expect(wordProblem('one more', full.slice(1), MOST_WORDS)).toBe('')
+})
+
+test('a routine needs a new name of up to 40 characters and steps of up to 400', () => {
+  const night = { name: 'Good night', steps: 'Lock the PC' }
+  expect(routineProblem(night, [])).toBe('')
+  expect(routineProblem({ name: '', steps: 'Lock the PC' }, [])).toContain('name first')
+  expect(routineProblem({ name: 'x', steps: '' }, [])).toContain('what RT should do')
+  expect(routineProblem({ ...night, name: 'GOOD night' }, [night])).toContain('already')
+  expect(routineProblem({ name: '😀'.repeat(40), steps: '😀'.repeat(400) }, [])).toBe('')
+  expect(routineProblem({ ...night, name: 'x'.repeat(41) }, [])).toContain('41 of 40')
+  expect(routineProblem({ ...night, steps: 'x'.repeat(401) }, [])).toContain('401 of 400')
 })

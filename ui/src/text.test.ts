@@ -52,6 +52,9 @@ test('actions get plain titles, and unknown ones still make sense', () => {
   expect(titleOf('click', { window: 'Notepad', control: 'Save' })).toBe('Clicking Save in Notepad')
   expect(titleOf('read_screen', { window: '' })).toBe('Read screen') // The window used last has no name.
   expect(titleOf('mute', { on: false })).toBe('Turning mute off')
+  // For a repeating reminder the difference matters: the first one rings again, the second never.
+  expect(titleOf('reminder_done', { text: 'Tablets' })).toBe('Putting away the reminder: Tablets')
+  expect(titleOf('remove_reminder', { text: 'Tablets' })).toBe('Deleting the reminder for good: Tablets')
   expect(titleOf('water_plants', { litres: 2 })).toBe('Water plants: 2')
   expect(titleOf('water_plants', {})).toBe('Water plants')
   expect(titleOf('open_app', {})).toBe('Open app') // An argument is missing.

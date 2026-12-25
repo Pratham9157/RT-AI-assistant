@@ -5,6 +5,7 @@
  * opens a connection, and the window shows a "Demo" label the whole time.
  */
 import type { Link, Listener } from './connection'
+import { pretendNotebook } from './demoNotebook'
 import { pretendSettings } from './demoSettings'
 import type { Action, Approval, Args, RtState } from './events'
 
@@ -14,6 +15,7 @@ class Stopped extends Error {}
 /** Start the demo. It offers the same functions as a real connection. See main.tsx for `kind`. */
 export function startDemo(listener: Listener, kind: string): Link {
   const settings = pretendSettings(listener.onEvent, kind)
+  const notebook = pretendNotebook(listener.onEvent, kind)
   let run = 0 // Goes up on every stop, so an older script notices that it is no longer wanted.
   let ids = 0
   let answerQuestion: ((approved: boolean) => void) | null = null
@@ -70,14 +72,14 @@ export function startDemo(listener: Listener, kind: string): Link {
       onEvent({ ...action, status, result })
       await wait(0.9)
     }
-    /** Ask first. If the viewer does not answer, the demo answers by itself after a while. */
-    const ask = async (tool: string, args: Args, reason: Approval['reason'], result: string, usual: boolean) => {
+    /** Ask first. If the viewer does not answer, the demo answers by itself after some seconds. */
+    const ask = async (tool: string, args: Args, reason: Approval['reason'], result: string, usual: boolean, patience = 7) => {
       const id = `demo-${++ids}`
       be('asking')
-      onEvent({ type: 'approval', id, tool, args, reason, expires_in: 30 })
+      onEvent({ type: 'approval', id, tool, args, reason, expires_in: 60 })
       const approved = await new Promise<boolean>((resolve) => {
         answerQuestion = resolve
-        setTimeout(resolve, 7000, usual)
+        setTimeout(resolve, patience * 1000, usual)
       })
       answerQuestion = null
       if (mine !== run) throw new Stopped()
@@ -87,6 +89,8 @@ export function startDemo(listener: Listener, kind: string): Link {
     }
 
     try {
+      if (kind === 'ringing') return // Only the reminders, without a story.
+      if (kind === 'question') await ask('delete_file', { path: 'C:\\Users\\Demo\\notes.txt' }, 'risky', 'Moved to the Recycle Bin.', false, 60)
       for (;;) {
         // Gujarati: open an app.
         onEvent({ type: 'provider', name: 'Claude Code', note: '' })
@@ -126,7 +130,26 @@ export function startDemo(listener: Listener, kind: string): Link {
           false,
         )
         await reply('The recipe is lemon rice. I did not save it, because the answer was no.')
+
+        // Hindi: look at a picture, and remember something.
+        await hear('इस फ़ोटो में गाड़ी कहाँ खड़ी है? याद रखना।')
+        await act('look_at_window', { name: 'photos', question: 'Where is the car parked?' }, 'The sign says level 3.')
+        await act('remember', { text: 'गाड़ी लेवल 3 पर खड़ी है' }, 'RT will remember it.')
+        notebook.remember('गाड़ी लेवल 3 पर खड़ी है')
+        await reply('गाड़ी लेवल 3 पर खड़ी है। यह याद रहेगा।')
+
+        // Gujarati: a reminder. In the demo, two minutes pass quickly.
+        await hear('બે મિનિટ પછી ચા ઉતારવાનું યાદ કરાવજે')
+        await act('set_reminder', { text: 'ચા ઉતારવાની છે', at: '', in_minutes: 2, repeat: 'never' }, 'RT will say this.')
+        notebook.remind('ચા ઉતારવાની છે', 2)
+        await reply('સારું, બે મિનિટ પછી યાદ કરાવીશ.')
         await wait(3)
+        notebook.remind('ચા ઉતારવાની છે', 0)
+        await wait(0.5)
+        be('speaking')
+        await sound(3)
+        be('idle')
+        await wait(12)
       }
     } catch (error) {
       if (!(error instanceof Stopped)) throw error
@@ -135,12 +158,13 @@ export function startDemo(listener: Listener, kind: string): Link {
 
   listener.onConnection('demo', null)
   settings.show()
+  notebook.show()
   void play()
 
   return {
     /** React to the viewer's buttons without pretending that anything real happened. */
     send(message) {
-      if (settings.handle(message)) return true
+      if (settings.handle(message) || notebook.handle(message)) return true
       if (message.type === 'answer') answerQuestion?.(message.approved)
       else if (message.type === 'stop') {
         run++ // Ends the script at its next step.

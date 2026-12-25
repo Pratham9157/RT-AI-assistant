@@ -10,16 +10,19 @@ import { Actions, StatusMark } from './components/Actions'
 import { Approval } from './components/Approval'
 import { CommandBar } from './components/CommandBar'
 import { Conversation } from './components/Conversation'
+import { NotebookScreen } from './components/NotebookScreen'
+import { Ringing } from './components/Ringing'
 import { SettingsScreen } from './components/SettingsScreen'
 import { Announcer, ConnectionNotice, detailOf, Problems, ProviderNote, StateLabel } from './components/Status'
 import type { Link, Listener } from './connection'
 import { titleOf } from './describe'
 import type { ClientMessage } from './events'
-import { LargerIcon, SettingsIcon, SmallerIcon } from './icons'
+import { LargerIcon, NotebookIcon, SettingsIcon, SmallerIcon } from './icons'
 import type { Look } from './orb/engine'
 import { Orb, type OrbHandle } from './orb/Orb'
-import { reduce, START, STATUS_WORDS, type WindowState } from './state'
+import { reduce, ringingOf, settingsNow, START, STATUS_WORDS, type Edits, type WindowState } from './state'
 import { LANG, scriptOf } from './text'
+import { clockOf } from './time'
 
 /** The same rule as the `compact` variant in style.css. */
 const COMPACT = matchMedia('(max-width: 559px), (max-height: 479px)')
@@ -40,10 +43,12 @@ const TOP_BUTTON =
   'grid size-10 place-items-center rounded-full border border-thread hover:bg-raised disabled:border-seam ' +
   'disabled:text-thread disabled:hover:bg-transparent compact:size-8'
 
-/** What the orb should look like. An open question always wins, because it needs the user. */
+/** What the orb should look like. An open question always wins, because it needs the user. A reminder
+ *  that rang waits while RT is busy, so the user still sees what RT is doing. */
 function lookOf(state: WindowState): Look {
   if (state.connection !== 'open' && state.connection !== 'demo') return 'offline'
-  return state.questions.length > 0 ? 'asking' : state.rt
+  if (state.questions.length > 0) return 'asking'
+  return state.rt === 'idle' && ringingOf(state).length > 0 ? 'ringing' : state.rt
 }
 
 /** How long a changed setting is shown before the core has confirmed it, in milliseconds. */
@@ -63,6 +68,8 @@ export function App({ demo, start }: AppProps) {
   const link = useRef<Link>(null)
   const box = useRef<HTMLTextAreaElement>(null)
   const gear = useRef<HTMLButtonElement>(null)
+  const book = useRef<HTMLButtonElement>(null)
+  const title = useRef<HTMLHeadingElement>(null) // Of the screen on top, if there is one.
   const meter = useRef<HTMLProgressElement>(null)
   const compact = useCompact()
 
@@ -101,6 +108,12 @@ export function App({ demo, start }: AppProps) {
     box.current?.focus()
   }
 
+  /** Change some settings. The rest is sent along, including changes made a moment ago. */
+  function edit(edits: Edits): void {
+    const settings = { ...settingsNow(state)!.settings, ...edits }
+    if (send({ type: 'save_settings', settings })) dispatch({ kind: 'edited', edits })
+  }
+
   /** Report a yes or no, and remove the question. */
   function answer(id: string, approved: boolean): void {
     send({ type: 'answer', id, approved })
@@ -111,15 +124,40 @@ export function App({ demo, start }: AppProps) {
   const connected = state.connection === 'open' || demo
   const question = state.questions[0] // The oldest question first.
   const dimmed = question ? 'opacity-25' : '' // Everything except the question steps back.
-  const settingsOpen = state.screen !== null
+  const screenOpen = state.screen !== null
   const teaching = state.recording?.status === 'speak' ? state.recording.name : undefined
-  // Shown on whichever screen is open, because Settings would hide them.
+  const ringing = ringingOf(state)
+  // These are shown on whichever screen is open, because Settings and the Notebook would hide them.
+  const reminders = ringing.length > 0 && (
+    <Ringing
+      reminders={ringing}
+      compact={compact}
+      covered={question !== undefined}
+      connected={connected}
+      rest={screenOpen ? title : box}
+      send={send}
+    />
+  )
   const notices = (
     <>
       <ConnectionNotice connection={state.connection} retryAt={state.retryAt} onRetry={() => link.current?.retry()} />
       <Problems problems={state.problems} onDismiss={(key) => dispatch({ kind: 'dismiss', key })} />
     </>
   )
+  const announcer = <Announcer announcements={state.announcements} langOf={(line) => LANG[scriptOf(line)]} />
+  const frame = {
+    covered: question !== undefined,
+    listening: state.rt === 'listening',
+    notices: (
+      <>
+        {reminders}
+        {notices}
+        {/* Silent during a recording, because RT could record the screen reader's voice. */}
+        {!question && teaching === undefined && announcer}
+      </>
+    ),
+    title,
+  }
 
   return (
     // reducedMotion="user" makes every card animation follow the Windows setting.
@@ -128,12 +166,13 @@ export function App({ demo, start }: AppProps) {
         look={look}
         line={state.lines.at(-1)}
         word={teaching}
-        layout={`${state.actions.length}/${state.questions.length}/${compact}/${settingsOpen}/${state.problems.map((each) => each.key)}`}
+        time={ringing[0] && clockOf(ringing[0].at)}
+        layout={`${state.actions.length}/${state.questions.length}/${compact}/${screenOpen}/${state.problems.map((each) => each.key)}/${ringing.length}`}
         handle={orb}
       />
-      {/* Settings covers everything except the orb, so this part fades out completely. */}
+      {/* A screen covers everything except the orb, so this part fades out completely. */}
       <div
-        className={`relative mx-auto flex h-full max-w-[1600px] flex-col gap-4 px-8 pt-5 pb-7 transition-opacity duration-300 compact:gap-1.5 compact:p-3 ${settingsOpen ? 'opacity-0' : ''}`}
+        className={`relative mx-auto flex h-full max-w-[1600px] flex-col gap-4 px-8 pt-5 pb-7 transition-opacity duration-300 compact:gap-1.5 compact:p-3 ${screenOpen ? 'opacity-0' : ''}`}
       >
         <header className="flex items-start justify-between gap-4 compact:items-center">
           <div className="flex shrink-0 items-center gap-3">
@@ -160,6 +199,17 @@ export function App({ demo, start }: AppProps) {
                 {compact ? <LargerIcon /> : <SmallerIcon />}
               </button>
               <button
+                ref={book}
+                type="button"
+                onClick={() => dispatch({ kind: 'screen', screen: 'notebook' })}
+                disabled={!state.settings || !state.notebook} // As for Settings. It shows routines too.
+                aria-label="Notebook"
+                title="Notebook: reminders, notes and routines"
+                className={TOP_BUTTON}
+              >
+                <NotebookIcon />
+              </button>
+              <button
                 ref={gear}
                 type="button"
                 onClick={() => dispatch({ kind: 'screen', screen: 'settings' })}
@@ -174,8 +224,10 @@ export function App({ demo, start }: AppProps) {
           </div>
         </header>
 
+        {!screenOpen && reminders}
+
         {compact ? (
-          <main className="flex min-h-0 flex-1 flex-col">
+          <main className="flex min-h-0 flex-1 flex-col overflow-clip">
             <div data-orb-slot aria-hidden className="min-h-0 flex-1" />
             <StateLabel look={look} state={state} />
             <Newest look={look} state={state} />
@@ -194,7 +246,7 @@ export function App({ demo, start }: AppProps) {
         )}
 
         <footer className={`mx-auto flex w-full max-w-2xl flex-col gap-2 transition-opacity duration-300 ${dimmed}`}>
-          {!settingsOpen && notices}
+          {!screenOpen && notices}
           <CommandBar
             text={text}
             onText={setText}
@@ -208,31 +260,45 @@ export function App({ demo, start }: AppProps) {
         </footer>
       </div>
 
-      {settingsOpen && state.settings && (
+      {(state.screen === 'settings' || state.screen === 'welcome') && (
         <SettingsScreen
           state={state}
           connected={connected}
           demo={demo}
-          notices={notices}
-          gear={gear}
+          frame={{ ...frame, opener: gear }}
           meter={meter}
           send={send}
           dispatch={dispatch}
+          onEdit={edit}
+        />
+      )}
+      {state.screen === 'notebook' && (
+        <NotebookScreen
+          notebook={state.notebook!}
+          routines={settingsNow(state)!.settings.routines}
+          connected={connected}
+          demo={demo}
+          frame={{ ...frame, opener: book }}
+          send={send}
+          onRoutines={(routines) => edit({ routines })}
+          onClose={() => dispatch({ kind: 'screen', screen: null })}
         />
       )}
       {question && (
         <Approval
           // The browser puts the newest dialog on top. If Settings opens by itself during a question,
           // the changed key opens the question again, so it is on top in every case.
-          key={`${question.id} ${settingsOpen}`}
+          key={`${question.id} ${screenOpen}`}
           question={question}
           others={state.questions.length - 1}
           listening={state.rt === 'listening'}
           demo={demo}
           onAnswer={answer}
-        />
+        >
+          {announcer}
+        </Approval>
       )}
-      <Announcer announcements={state.announcements} langOf={(line) => LANG[scriptOf(line)]} />
+      {!question && !screenOpen && announcer}
     </MotionConfig>
   )
 }

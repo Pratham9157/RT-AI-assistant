@@ -11,6 +11,7 @@
  *   acting     a small tight core that sends a stream of letters to the running action's card
  *   asking     a still question mark
  *   speaking   a globe that sends waves outwards with RT's voice
+ *   ringing    the time of a reminder, which sends out two waves like the strokes of a bell
  *   offline    letters fallen into a low grey heap
  *
  * Whenever there is a phrase to show, most letters gather to spell it and the rest frame it.
@@ -19,7 +20,7 @@ import type { RtState } from '../events'
 import { scriptOf } from '../text'
 import { COLUMNS, drawAtlas, GLOW_CELL, PER_SCRIPT, ROWS, SCRIPTS, wordShape, type WordShape } from './glyphs'
 
-export type Look = RtState | 'offline'
+export type Look = RtState | 'ringing' | 'offline'
 
 /** Where things are on screen, in CSS pixels. */
 export interface Places {
@@ -111,6 +112,12 @@ function setUp(gl: WebGL2RenderingContext) {
   gl.enable(gl.BLEND)
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
   return { view: gl.getUniformLocation(program, 'view'), density: gl.getUniformLocation(program, 'density') }
+}
+
+/** The loudness of a silent bell that is struck twice every three seconds. */
+function bell(seconds: number): number {
+  const beat = seconds % 3
+  return beat < 0.12 || (beat > 0.35 && beat < 0.47) ? 1 : 0
 }
 
 /** Create the orb on a canvas. Returns null if this PC cannot draw it. */
@@ -255,7 +262,7 @@ export function createOrb(canvas: HTMLCanvasElement, measure: () => Places) {
       if (wordSlot[i]! >= 0 && shape) {
         // Spell the phrase. A small shiver keeps it alive, and loudness makes it swell.
         const p = wordSlot[i]! * 2
-        const swell = 1 + level * 0.05
+        const swell = 1 + level * (look === 'ringing' ? 0.1 : 0.05)
         tx = cx + shape.points[p]! * swell + Math.sin(clock * 2 + u * TAU) * 0.6
         ty = cy + shape.points[p + 1]! * swell + Math.cos(clock * 2.3 + v * TAU) * 0.6
         tSize = Math.max(6.5, shape.gap * 2.5)
@@ -265,8 +272,8 @@ export function createOrb(canvas: HTMLCanvasElement, measure: () => Places) {
       } else if (shape) {
         // The letters that are not spelling circle the phrase like a frame, so it stays readable.
         const turn = u * TAU + clock * 0.14 * (ring === 1 ? -1 : 1)
-        const wave = look === 'speaking' ? heard[Math.floor(v * 24)]! : 0
-        const out = 0.92 + v * 0.14 + wave * 0.12
+        const wave = look === 'speaking' || look === 'ringing' ? heard[Math.floor(v * 24)]! : 0
+        const out = 0.92 + v * 0.14 + wave * (look === 'ringing' ? 0.3 : 0.12)
         tx = cx + Math.cos(turn) * frameX * out
         ty = cy + Math.sin(turn) * frameY * out
         tSize = letterSize * (0.7 + v * 0.4)
@@ -384,6 +391,9 @@ export function createOrb(canvas: HTMLCanvasElement, measure: () => Places) {
   /** Send the letters to the graphics chip and draw them. */
   function draw(): void {
     const { slot } = places
+    gl.clear(gl.COLOR_BUFFER_BIT)
+    // Without any room, for example beside a reminder in the lowest window, it would be only a dot.
+    if (Math.min(slot.width, slot.height) < 32) return
     // The glow behind everything. It brightens with the voice.
     const glow = Math.min(slot.width, slot.height) * (1.15 + level * 0.25)
     const glowInk = look === 'asking' ? INKS[0] : INKS[2]
@@ -405,7 +415,6 @@ export function createOrb(canvas: HTMLCanvasElement, measure: () => Places) {
       sent[at + 7] = ink[2]
       sent[at + 8] = Math.max(0, opacity[i]!)
     }
-    gl.clear(gl.COLOR_BUFFER_BIT)
     gl.bufferData(gl.ARRAY_BUFFER, sent, gl.DYNAMIC_DRAW, 0, (count + 1) * FLOATS)
     gl.drawArrays(gl.POINTS, 0, count + 1)
   }
@@ -437,7 +446,7 @@ export function createOrb(canvas: HTMLCanvasElement, measure: () => Places) {
     // Cards move while they appear, so look again a few times a second.
     if (frames++ % 8 === 0) findPlaces()
     // Loudness rises fast and falls slowly, and fades out if the core stops sending it.
-    const goal = now - levelAt < 300 ? goalLevel : 0
+    const goal = look === 'ringing' ? bell(clock) : now - levelAt < 300 ? goalLevel : 0
     level += (goal - level) * (1 - Math.exp(-(goal > level ? 24 : 6) * dt))
     heard.copyWithin(1, 0)
     heard[0] = level

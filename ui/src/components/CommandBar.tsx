@@ -37,7 +37,10 @@ export function CommandBar({ text, onText, onSend, onListen, onStop, rt, connect
   /** Enter sends and Shift+Enter starts a new line. */
   function keyDown(event: KeyboardEvent): void {
     // While typing Hindi or Gujarati, Enter can also pick a suggested word. That must not send.
-    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) submit(event)
+    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
+    // Held down, it sends nothing more. The focus may just have come here from a reminder's button.
+    if (event.repeat) event.preventDefault()
+    else submit(event)
   }
 
   return (

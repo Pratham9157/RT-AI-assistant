@@ -1,6 +1,6 @@
 /** Tests for how each message from the core changes the window. */
 import { expect, test } from 'vitest'
-import { parseEvent, type Action, type Approval, type Level, type RtEvent } from './events'
+import { parseEvent, type Action, type Approval, type Level, type Reminder, type RtEvent } from './events'
 import { reduce, START, type Input, type WindowState } from './state'
 
 const event = (e: Exclude<RtEvent, Level>, now = 0): Input => ({ kind: 'event', event: e, now })
@@ -66,4 +66,16 @@ test('unknown or broken messages are ignored', () => {
     expect(parseEvent(raw)).toBeNull()
   }
   expect(parseEvent('{"type":"state","state":"idle"}')).toEqual({ type: 'state', state: 'idle' })
+})
+
+test('a reminder is announced once each time it rings, not after an update or a reconnect', () => {
+  const tea: Reminder = { id: 't', text: 'Tea', at: '2026-12-26T15:00:00', repeat: 'never', rang: true }
+  const later: Reminder = { ...tea, id: 'l', text: 'Later', rang: false }
+  const list = (...reminders: Reminder[]) => event({ type: 'notebook', notes: [], reminders })
+  const state = after(open, list(tea, later), list(tea), lost, open, list(tea, later))
+  expect(state.announcements.map((a) => a.text)).toEqual(['Reminder: Tea', 'Disconnected from RT.'])
+  // After "In 10 minutes" it rings again, at another time.
+  const again = [list({ ...tea, rang: false }), list({ ...tea, at: '2026-12-26T15:10:00' })].reduce(reduce, state)
+  expect(again.announcements.map((a) => a.text).at(-1)).toBe('Reminder: Tea')
+  expect(again.announcements).toHaveLength(3)
 })

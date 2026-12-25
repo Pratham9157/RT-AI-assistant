@@ -113,3 +113,16 @@ test('App.tsx and the styles use the same rule for the small layout', () => {
   const styles = readFileSync('src/style.css', 'utf8').replace(/\s+/g, ' ')
   expect(styles).toContain(`@custom-variant compact { @media ${query.rule} {`)
 })
+
+test('the small window shows one ringing reminder at a time, and how many wait', () => {
+  act(() => root.render(<App demo={false} start={start} />))
+  act(() => core.onConnection('open', null))
+  const reminder = (text: string) => ({ id: text, text, at: '2026-12-26T15:00:00', repeat: 'never' as const, rang: true })
+  act(() => core.onEvent({ type: 'notebook', notes: [], reminders: ['One', 'Two', 'Three'].map(reminder) }))
+  const panel = () => document.querySelector('[aria-label="Reminders that rang"]')!
+  expect(panel().querySelectorAll('li')).toHaveLength(3)
+  resize(true)
+  expect(panel().querySelectorAll('li')).toHaveLength(1)
+  expect(panel().textContent).toContain('One')
+  expect(panel().textContent).toContain('2 more')
+})

@@ -9,8 +9,10 @@ import type {
   Approval,
   Level,
   Message,
+  NotebookShown,
   Provider,
   Recording,
+  Reminder,
   RtEvent,
   RtState,
   Settings,
@@ -38,7 +40,7 @@ export type Announcement = { key: number; text: string }
 export type Edits = Partial<Settings & Pick<SettingsShown, 'recorded_words'>>
 
 /** The screen on top of the window. `welcome` is Settings with a greeting, for a new user. */
-export type Screen = 'settings' | 'welcome' | null
+export type Screen = 'settings' | 'welcome' | 'notebook' | null
 
 /** The complete state of the window. */
 export interface WindowState {
@@ -53,6 +55,7 @@ export interface WindowState {
   settings: SettingsShown | null // Exactly what the core sent last.
   edits: Edits // Shown on top of `settings` for a moment. See settingsNow.
   recording: Recording | null // The newest news about recording a wake word.
+  notebook: NotebookShown | null // All notes and reminders, exactly as the core sent them last.
   screen: Screen
   announcements: Announcement[]
   nextKey: number // Gives each line, problem and announcement its own number.
@@ -81,6 +84,7 @@ export const START: WindowState = {
   settings: null,
   edits: {},
   recording: null,
+  notebook: null,
   screen: null,
   announcements: [],
   nextKey: 1,
@@ -111,6 +115,11 @@ export function settingsNow({ settings, edits }: WindowState): SettingsShown | n
   if (!settings) return null
   const { recorded_words = settings.recorded_words, ...changes } = edits
   return { ...settings, recorded_words, settings: { ...settings.settings, ...changes } }
+}
+
+/** The reminders that rang and wait until the user puts them away, the oldest one first. */
+export function ringingOf({ notebook }: Pick<WindowState, 'notebook'>): Reminder[] {
+  return notebook?.reminders.filter((each) => each.rang) ?? []
 }
 
 /** Add something for the screen reader to say. */
@@ -207,6 +216,13 @@ function applyEvent(state: WindowState, event: Exclude<RtEvent, Level>, now: num
     }
     case 'recording':
       return { ...state, recording: event }
+    case 'notebook': {
+      // The core sends the whole list after every change and every reconnect. Only a reminder that did
+      // not ring here before is news. The same one can ring again later, and then its time is different.
+      const before = ringingOf(state)
+      const news = ringingOf({ notebook: event }).filter((now) => !before.some((old) => old.id === now.id && old.at === now.at))
+      return news.reduce<WindowState>((next, each) => announce(next, `Reminder: ${each.text}`), { ...state, notebook: event })
+    }
     case 'error': {
       // A repeated problem moves to the end instead of appearing twice. Its new key also makes the
       // screen reader say it again.

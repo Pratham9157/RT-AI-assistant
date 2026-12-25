@@ -42,7 +42,7 @@ jobs:
 
   window:
     name: Window
-    runs-on: ubuntu-latest # The window is ordinary web code, and this is the fastest machine.
+    runs-on: windows-latest # The layout is measured in Edge on Windows, which also shows RT's window.
     timeout-minutes: 10
     defaults:
       run:
@@ -59,6 +59,7 @@ jobs:
       - run: npm ci
       - run: npx vitest run
       - run: npm run build
+      - run: npm run test:layout
 
   installer:
     name: Installer
