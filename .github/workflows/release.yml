@@ -1,0 +1,55 @@
+# Packs RT with its finished window, so people can install it without Node.js.
+# It starts when a version is tagged, for example: git tag v0.1.0 && git push origin v0.1.0
+# The release is only a draft. Nobody sees it until the owner has tried the file and publishes it.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+# Building runs code from many npm packages, so it must not be able to change the repository.
+permissions:
+  contents: read
+
+jobs:
+  pack:
+    name: Pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci && npm run build
+        working-directory: ui
+      # git archive takes only files that belong to RT. The window is added, because Git ignores it.
+      - run: |
+          name="RT-$GITHUB_REF_NAME"
+          mkdir "$name"
+          git archive HEAD | tar -x -C "$name"
+          cp -r rt/page "$name/rt/page"
+          zip -qr "$name.zip" "$name"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rt
+          path: RT-*.zip
+          if-no-files-found: error
+
+  draft:
+    name: Prepare the draft
+    needs: pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # Needed to create the draft. This job runs no code from the project.
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rt
+      - run: gh release create "$GITHUB_REF_NAME" "RT-$GITHUB_REF_NAME.zip" --draft --verify-tag --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

@@ -1,6 +1,6 @@
 # RT
 
-A voice and text assistant that controls a Windows PC. You can talk or type to it in **Hindi, Gujarati and English**, and it answers in the same language.
+A voice and text assistant that controls a Windows PC. You can talk or type to it in **Hindi, Gujarati and English**, and it answers in the same language. The window itself and its error messages are in English.
 
 ![RT opening Chrome after a Gujarati request](ui/screenshots/full-5-acting.png)
 
@@ -17,27 +17,17 @@ A voice and text assistant that controls a Windows PC. You can talk or type to i
 
 ## Install
 
-You need Windows 10 or 11, [Python](https://www.python.org/downloads/) 3.11 or newer, and [Node.js](https://nodejs.org/) 22 or newer.
+You need Windows 10 or 11 on an ordinary (x64) PC.
 
-```powershell
-git clone <address of this repository>
-cd <the new folder>
+1. **Get RT.** On this project's *Releases* page, download the newest `RT-v….zip` and unpack it. The files called "Source code" lack the finished window. If you use one of them, or **Code > Download ZIP**, also install [Node.js](https://nodejs.org/) 22 or newer, which builds the window.
+2. **Double-click `install.cmd`.** Windows may warn you, because the file comes from the internet and is not signed. The script is short and commented, so you can read [install.ps1](install.ps1) first.
+3. **Open the Start menu** and type "RT assistant".
 
-# The core
-py -m venv .venv
-.venv\Scripts\python -m pip install -e .
+It installs only for you and needs about 420 MB. It uses [Python](https://www.python.org/downloads/) 3.12, 3.13 or 3.14, and offers to install 3.13 if you have none. The first time it listens, RT downloads 340 MB of speech models, which take 600 MB on the disk.
 
-# The window
-cd ui
-npm ci
-npm run build
-cd ..
+**Update:** get the new version and double-click its `install.cmd`. Your settings stay.
 
-# Start RT
-.venv\Scripts\python -m rt
-```
-
-To use RT only by typing, add `--text-only`. Otherwise, RT downloads about 600 MB of speech models the first time it listens, and keeps them in `%LOCALAPPDATA%\RT\models`.
+**Remove:** use Windows' list of installed apps. It asks whether to delete your settings, keys and models too.
 
 ## Choose an AI
 
@@ -51,17 +41,25 @@ RT needs at least one AI. Open **Settings** and set up any of these. RT tries th
 | Ollama | [Ollama](https://ollama.com) with a model. RT was tried with `ollama pull llama3.2:3b`. Free and private, but slow without a graphics card, and better at commands than at general questions |
 | Claude Code | [Claude Code](https://code.claude.com), installed and signed in by you. Off until you turn it on |
 
-A Groq or Gemini key also makes RT understand speech better. Without one, speech is recognised on your PC. In that case, choose your language in Settings, because RT often confuses the three when it has to guess.
+A Groq or Gemini key should also make RT understand speech better. Without one, speech is recognised on your PC. In that case, choose your language in Settings, because RT often confuses the three when it has to guess.
 
 **About Claude Code:** RT starts the program you installed and never sees your login. Anthropic does not let other apps offer Claude login, and its rules do not clearly settle personal use like this. Read [the current terms](https://code.claude.com/docs/en/legal-and-compliance) and decide for yourself. The details are in [decision 002](docs/decisions/002-ai-providers-and-claude.md).
 
 ## Talk to it
 
+- RT listens and works as long as its window is open. You can minimise it, but closing it ends RT.
 - Press the microphone button, or **Ctrl + Win + R** in any app, and speak.
+- Choose a female or a male voice in Settings. Both speak all three languages.
 - Or turn on the wake word in Settings, and say "RT, open Chrome". The microphone then stays open, but sound stays on your PC until RT hears its name.
 - "RT" is short, so it sometimes wakes by mistake. You can type a longer wake word in English letters, or record any word in your own voice.
 
 ![The voice settings: language, spoken replies and wake words](ui/screenshots/settings-full-2-voice.png)
+
+## Keep it beside your work
+
+The button next to Settings makes the window small. It then stays in a corner above your other apps, so you always see what RT is doing.
+
+![The small window](ui/screenshots/small-1-idle.png)
 
 ## Safety
 
@@ -84,17 +82,36 @@ rt/            Python core
   brain/         talks to the AIs
   tools/         the actions
   voice/         wake word, speech to text, spoken replies
+  page/          the finished window, built from ui/ and not in Git
 ui/            the window: React, TypeScript and WebGL
 tests/         tests for the core
 docs/          the plan, the decisions, and a log of every change
+install.ps1    installs, updates and removes RT
 ```
 
 To understand the code, start with [the plan](docs/PLAN.md), then read [the development log](docs/DEVLOG.md). It lists every step in order: what changed, in which files, why, and what went wrong.
 
-**Run the checks** before you share a change. GitHub runs the same ones.
+**Start RT from the code**, so your changes work without installing. You need Python 3.12 or newer and Node.js 22 or newer.
 
 ```powershell
-.venv\Scripts\python -m pip install -e ".[dev]"
+git clone <address of this repository>
+cd <the new folder>
+py -m venv .venv
+.venv\Scripts\python -m pip install -c constraints.txt -e ".[dev]"
+
+cd ui
+npm ci
+npm run build
+cd ..
+
+.venv\Scripts\python -m rt
+```
+
+Add `--text-only` to start without the microphone and voice.
+
+**Run the checks** before you share a change. GitHub runs the same ones, and also tries the installer.
+
+```powershell
 .venv\Scripts\python -m ruff check .
 .venv\Scripts\python -m ruff format --check .
 .venv\Scripts\python -m pytest -q
@@ -117,6 +134,10 @@ def create_folder(path: PathText) -> str:
 
 Then add it to the table in `tests/test_tools_risk.py`. That test fails until you do, so nobody can add an action without deciding how risky it is.
 
+**Update the libraries:** `constraints.txt` lists the exact versions RT was tested with. Install newer ones, run the checks, and then replace the list with the output of `.venv\Scripts\python -m pip freeze --exclude-editable`.
+
+**Publish a version:** raise it in `pyproject.toml`, commit, and push a tag such as `v0.1.0`. GitHub then prepares a draft release for you to try and publish.
+
 **Write for learners.** Each file starts with why it exists, and each function says what it does. The checks enforce this for Python.
 
 RT was built with AI coding agents. Their roles are in `.claude/agents/`, and they used the [Ponytail](https://github.com/DietrichGebert/ponytail), [Graphify](https://github.com/Graphify-Labs/graphify) and [Agent Skills](https://github.com/addyosmani/agent-skills) skills. You do not need any of them to use or change RT.
@@ -125,4 +146,4 @@ RT was built with AI coding agents. Their roles are in `.claude/agents/`, and th
 
 RT is free to use, change and share under the [MIT licence](LICENSE).
 
-The parts it builds on keep their own licences. Those shown in the window, such as the Anek fonts, are listed in [ui/public/licences](ui/public/licences). The Python libraries are installed separately, and all of them allow this use. Most have licences like MIT. Two are stricter about changes to their own code: `edge-tts` (LGPL 3.0) and `certifi` (MPL 2.0).
+The parts it builds on keep their own licences. Those shown in the window, such as the Anek fonts, are listed in [ui/public/licences](ui/public/licences). The Python libraries are installed separately, and all of them allow this use. Most have licences like MIT. Three are stricter about changes to their own code: `edge-tts` (LGPL 3.0), `certifi` and `tqdm` (MPL 2.0). `av`, which the speech recognition uses, brings the video libraries x264 and x265 (GPL). Check these licences if you ever offer RT and its libraries together in one download.

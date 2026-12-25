@@ -1,6 +1,7 @@
 # Development log
 
-Every change in the order it happened, oldest first. Times are local.
+Every change in the order it happened, oldest first. Times are local and say when
+an entry was finished. Agents worked at the same time, so some entries overlap.
 
 ## 1. Skills installed: 2026-12-25 19:16
 
@@ -464,3 +465,34 @@ window. The old attacks failed. It found these smaller gaps in the new design:
   accessibility scans found nothing. On a real but invisible window, RT went to the corner and back to
   the exact earlier place without taking the cursor. All six voices answered, without playing them.
 - **Not checked:** RT's real window on the screen, and how the voices sound to a person.
+
+## 27. The installer, and documents that promised too much: 2026-12-25 23:33
+
+| File, in order | What changed | Why |
+|---|---|---|
+| `constraints.txt` | New. The exact versions of all libraries RT was tested with | A new version of a library cannot suddenly break RT |
+| `pyproject.toml` | Python 3.12 or newer instead of 3.11. The finished window is part of the package | One library no longer supports 3.11, so RT would get older versions that nobody tested |
+| `install.cmd`, `install.ps1` | New. Install, update and remove RT for one user | The last open part of M6 |
+| `.gitattributes` | Windows line endings for `.cmd` files | Windows' old command window can misread others |
+| `.github/workflows/checks.yml` | Checks Python 3.12, 3.13 and 3.14, and tries the installer | |
+| `.github/workflows/release.yml` | New. Packs a draft release with the finished window | People can then install RT without Node.js |
+| `tests/test_setup.py`, `tests/test_documentation.py` | The installer and RT use the same lock. Every part of RT's Python code has a description | |
+| `README.md`, `docs/PLAN.md`, `docs/decisions/002` | How to install, update and remove RT. Corrections, see below | |
+| Comments in 6 files in `rt/` | Corrected where the code had changed since | |
+
+- **How the installer works:** it finds Python, makes a separate environment in
+  `%LOCALAPPDATA%\Programs\RT assistant`, installs RT there, checks that everything loads, and adds RT
+  to the Start menu and to Windows' list of installed apps. Every step can be repeated. An update that
+  fails leaves the old copy working.
+- **Problem found:** the speech recognition needs Microsoft's C++ files, and the window needs WebView2.
+  A fresh Windows may have neither, so the installer looks for both and offers to install them.
+- **Documents compared with the code by the quality-keeper,** about 200 promises. No other feature was
+  missing. 13 statements were wrong or too hopeful. For example, the plan said that RT looks at
+  pictures of the screen, and "all libraries" had simple licences although one brings GPL video files.
+- **Tried on a test copy** in a folder with a Gujarati name: installing, starting with a hidden window,
+  updating (9 s), and removing with and without the data. Also the cases that must fail: RT is running, a
+  library cannot be installed, no Python, no Node.js, no WebView2, and a folder of another program.
+- **A mistake while testing:** a test command started another `install.cmd` that was on this PC, from the
+  Node version manager. It stopped at its first question and changed nothing.
+- **Not checked:** a really fresh PC, Windows 10, installing Python, WebView2 or the C++ files through
+  winget, and everything on GitHub.

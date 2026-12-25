@@ -117,7 +117,7 @@ class Listener:
     ) -> None:
         """Remember the settings. The microphone stays closed until start().
 
-        The settings are read again at each start, so the lead restarts listening after a change.
+        The settings are read again at each start, so rt/app.py restarts listening after a change.
         """
         self._on_wake = on_wake
         self._on_text = on_text
@@ -135,7 +135,7 @@ class Listener:
         # queue. A thread that still holds an old one knows it has been stopped.
         self._queue: queue.Queue[tuple[np.ndarray, bool] | None] | None = None
 
-    # ---------- Called by the lead ----------
+    # ---------- Called by rt/app.py ----------
 
     def start(self) -> None:
         """Open the microphone and wait for the wake word.

@@ -62,7 +62,7 @@ REVERSING = re.compile("[\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 # Windows' own file functions. use_last_error keeps the error code so it can be reported.
 _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
-READ_LIMIT = 20_000  # Characters given to the AI from one document. More would use up its quota.
+READ_LIMIT = 20_000  # Characters taken from one document. The AI gets less: see rt/brain/loop.py.
 READ_BYTES = 1_000_000  # Bytes read from the disk, so a huge file cannot fill the memory.
 # Folders find_files does not enter. AppData is private, and the others hold thousands of code files
 # that programs made or downloaded.

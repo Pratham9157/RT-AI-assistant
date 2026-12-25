@@ -22,9 +22,9 @@ jobs:
     runs-on: windows-latest # RT uses Windows' own functions, so it cannot be tested elsewhere.
     timeout-minutes: 15
     strategy:
-      fail-fast: false # Show the result for both versions even if one fails.
+      fail-fast: false # Show the result for every version even if one fails.
       matrix:
-        python: ["3.11", "3.13"] # The oldest supported version, and the one RT is developed with.
+        python: ["3.12", "3.13", "3.14"] # The versions that install.ps1 accepts.
     steps:
       # Each step is pinned to an exact, checked version, because a tag can be moved to other code.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -34,8 +34,8 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache: pip
-          cache-dependency-path: pyproject.toml
-      - run: python -m pip install -e ".[dev]"
+          cache-dependency-path: constraints.txt
+      - run: python -m pip install -c constraints.txt -e ".[dev]"
       - run: python -m ruff check .
       - run: python -m ruff format --check .
       - run: python -m pytest -q
@@ -59,3 +59,24 @@ jobs:
       - run: npm ci
       - run: npx vitest run
       - run: npm run build
+
+  installer:
+    name: Installer
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      # install.ps1 finds Python in the registry. GitHub's copy may be missing there, so add it.
+      - run: |
+          New-Item -Force HKCU:\Software\Python\PythonCore\3.13\InstallPath |
+            Set-ItemProperty -Name ExecutablePath -Value (Get-Command python).Source
+      - run: .\install.cmd -Quiet
+      - run: .\install.cmd -Quiet -Uninstall

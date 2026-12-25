@@ -8,7 +8,10 @@ import comtypes.client
 from comtypes.persist import IPersistFile
 from comtypes.shelllink import IShellLinkW, ShellLink
 
+from rt import __main__ as main
 from rt import setup
+
+ROOT = Path(__file__).parent.parent
 
 
 def test_the_shortcut_starts_this_rt(tmp_path):
@@ -39,3 +42,8 @@ def test_the_icon_has_plain_small_pictures():
     for number in range(count):
         width, start = data[6 + 16 * number], struct.unpack_from("<I", data, 6 + 16 * number + 12)[0]
         assert (data[start : start + 4] == b"\x89PNG") == (width == 0)  # 0 means 256 pixels wide.
+
+
+def test_the_installer_looks_for_the_same_lock():
+    """install.ps1 must not replace RT's files while it runs, and it recognises RT by this name."""
+    assert main.LOCK in (ROOT / "install.ps1").read_text(encoding="ascii")

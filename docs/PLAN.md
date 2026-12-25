@@ -17,9 +17,13 @@ Related files: [DEVLOG.md](DEVLOG.md) is the dated history of every change, and
 | 4 | Control apps, windows, volume, brightness, media and power | Tool tests plus manual test |
 | 5 | Find, open, create, move, rename and organise files | Tests in a temporary folder |
 | 6 | Search the web, open sites, play YouTube, and ask about a page | Tests against a local test page |
-| 7 | Have RT look at the screen and click or type in any app | Manual test in Notepad and Settings |
+| 7 | Have RT read the screen and click or type in apps that Windows can read | Manual test in Notepad and Settings |
 | 8 | Be asked before anything risky happens, every time | Safety tests; no tool can skip the gate |
 | 9 | Keep working when one AI provider fails | Test that forces each provider to fail |
+
+**Still to be tried by hand, by the owner:** the real voice, microphone and speakers (1 to 3), volume,
+brightness, media and power on the real PC (4), and typing into real windows (7). So far RT was tested
+with computer-made voices, pretend actions, and invisible windows.
 
 Not in version 1: macOS and Linux, phone app, smart-home devices, sending
 messages without the user watching, and long-term memory. They go on the roadmap.
@@ -45,19 +49,19 @@ messages without the user watching, and long-term memory. They go on the roadmap
 ```
 
 One Python process owns the microphone, speakers, AI calls and PC control. The
-window only displays events and sends input, so RT still works while hidden.
+window only displays events and sends input, so RT still works while minimised. Closing the window ends RT.
 
 ### Technology
 
 | Part | Choice | Reason |
 |---|---|---|
-| Core | Python 3.11+ with FastAPI | Best library support for Windows control and speech. All libraries checked for 3.11 and 3.13 |
+| Core | Python 3.12+ with FastAPI | Best library support for Windows control and speech. The same library versions work on 3.12, 3.13 and 3.14. One no longer supports 3.11 |
 | Window | React, TypeScript, Vite, Tailwind, Motion, shown with pywebview | Uses the WebView2 engine in Windows, so no Electron or Rust |
-| Brain | One adapter for OpenAI-style APIs, one for Claude Code | Gemini, Groq, Grok and Ollama share an API style, so four providers need one adapter |
+| Brain | One adapter for OpenAI-style APIs, one for Ollama, one for Claude Code | Gemini, Groq and Grok share an API style. So does Ollama, but only its own API lets RT ask for enough room for the conversation |
 | Voice out | Microsoft neural voices through `edge-tts` | Tested here: male and female voices in all three languages |
 | Voice in | Groq Whisper or Gemini with a free key, small Vosk models as offline backup | Online services should be more accurate (not measured yet). Vosk scored 0.92 for Hindi and 0.84 for Gujarati, see section 5 |
 | Wake word | Vosk listens all the time, Whisper confirms | See section 5 |
-| PC control | Windows UI Automation first, screenshots second | Reading real buttons is more reliable than guessing pixels |
+| PC control | Windows UI Automation. Pictures of the screen come later | Reading real buttons is more reliable than guessing pixels |
 
 ### Folders
 
@@ -68,7 +72,9 @@ rt/            Python core
   tools/       system, windows, files, web, screen
   safety.py    the gate every action passes through
   server.py    local server between the core and the window
+  page/        the finished window, built from ui/ and not in Git
 ui/            React window
+install.ps1    installs, updates and removes RT for one user
 tests/         automated tests
 docs/          plan, dev log, decisions
 .claude/agents the development council
@@ -111,7 +117,7 @@ explicitly settle personal use of this kind, so check the current terms at
    They can be saved from the window but are never sent back to it.
 8. **The microphone stays local until RT wakes.** Only speech after waking may go to
    an online service. While RT listens, the window comes forward and says so, whatever
-   else RT is doing. RT cannot be told to hide its own window.
+   else RT is doing. RT cannot be told to hide or resize its own window.
 9. **The AI cannot change RT itself.** It has no action for settings, keys or wake words,
    and it can never read, click or type in RT's own window. Otherwise it could press
    "yes" on its own questions.
@@ -137,6 +143,8 @@ explicitly settle personal use of this kind, so check the current terms at
 | Requests, results, and pages, files and windows RT read | The AI in use. If it fails, the next one with a key | Save no keys, and use only Ollama |
 | Speech after waking | Groq or Gemini, if a key is saved | Save no key. RT then recognises speech on this PC |
 | The text of spoken replies | Microsoft's online voices | Turn off spoken replies |
+| Searches, and requests for pages and videos | Google, YouTube and the website you ask about | Do not ask RT to use the web |
+| Requests for the speech models, once | alphacephei.com and huggingface.co | Start RT with `--text-only` |
 
 Google may use what is sent on Gemini's free tier to improve its products. A key saved only
 for speech also makes that AI available for answers. Ollama can offer models that run on its
@@ -183,11 +191,14 @@ rooms still need testing.
   thinking, acting, asking and speaking.
 - **Actions are visible.** Each step appears as a card that runs, then succeeds or
   fails. The magic comes from seeing real work happen.
-- **Two sizes.** A full window, and a small always-on-top orb.
+- **Two sizes.** A full window, and a small one that stays above other apps in a corner. The
+  button beside Settings switches between them, and the full window returns to its earlier place.
+  On a screen with little room, such as 1920 x 1080 at 200 % scaling, the full window is already
+  so low that it shows the small layout. The button then cannot offer the always-on-top window.
 - **Readable first.** Keyboard control, reduced-motion support, strong contrast, and
   fonts made for Devanagari and Gujarati.
-- Watermelon UI, Motion Primitives, Manus and Haikei are references. The licence of
-  any copied component is checked and recorded before use.
+- Watermelon UI, Motion Primitives, Manus and Haikei were suggested as inspiration. RT contains no
+  code or pictures from them.
 
 ## 7. The development council
 

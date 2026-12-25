@@ -249,7 +249,7 @@ class Speaker:
     async def say(self, text: str) -> None:
         """Speak some text. Returns when it is finished or stopped.
 
-        Raises NoVoiceError if no voice can speak it. The lead should then show the text.
+        Raises NoVoiceError if no voice can speak it. The text is then only shown.
         """
         reply = asyncio.create_task(self._speak(split(text)))
         self._replies.add(reply)

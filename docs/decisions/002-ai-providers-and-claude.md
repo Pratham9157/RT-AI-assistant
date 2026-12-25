@@ -19,6 +19,8 @@ prompt that called actions "tools" failed, because the model looked for real too
 default in the public version, and RT never handles Claude credentials. All other providers
 share one adapter, because they offer the same style of API.
 
+**Changed later.** Ollama has its own adapter since entry 21 of the development log.
+
 **Rejected**
 - *Reading the Claude login token:* not allowed by the rules above.
 - *One library per provider:* four times the code for the same result.

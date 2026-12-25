@@ -22,7 +22,7 @@ from rt.tools.registry import Risk, tool
 MAX_BYTES = 3_000_000  # The most RT downloads from one page.
 MAX_SECONDS = 20.0  # The longest one page may take, including redirects.
 MAX_REDIRECTS = 5
-READ_LIMIT = 15_000  # Characters of page text given to the AI. More would use up its quota.
+READ_LIMIT = 15_000  # Characters taken from one page. The AI gets less: see rt/brain/loop.py.
 
 # These IPv6 addresses carry an IPv4 address inside, which could hide a private one.
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")

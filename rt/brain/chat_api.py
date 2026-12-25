@@ -1,7 +1,7 @@
 """One adapter for every AI service that offers an OpenAI-style chat API.
 
-Why there is only one: Gemini, Groq, Grok and Ollama all accept the same request and send the
-same kind of answer. They differ only in the small table below.
+Why there is only one: Gemini, Groq and Grok all accept the same request and send the same kind of
+answer. They differ only in the small table below. Ollama has its own file, rt/brain/ollama.py.
 """
 
 import asyncio

@@ -3,7 +3,7 @@
 Why this exists: Claude Code is a program and the others are web services, but the agent loop
 should not care. Each one takes the same conversation and gives back the same kind of Reply.
 
-A conversation is a list of messages in the OpenAI chat format, because four of the five
+A conversation is a list of messages in the OpenAI chat format, because three of the five
 providers accept it unchanged.
 """
 

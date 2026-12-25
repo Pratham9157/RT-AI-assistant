@@ -3,7 +3,7 @@
 name = "rt-assistant"
 version = "0.1.0"
 description = "RT: a voice and text assistant that controls Windows in Hindi, Gujarati and English"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
@@ -31,11 +31,12 @@ dependencies = [
 dev = ["pytest", "ruff"]
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling==1.33.0"]  # It packs RT. An exact version, for the same reason as in constraints.txt.
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["rt"]
+artifacts = ["rt/page"]  # The built window. Git ignores it, but an installed RT needs it.
 
 [tool.ruff]
 line-length = 110
