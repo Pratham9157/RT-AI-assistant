@@ -107,7 +107,7 @@ class Recording(BaseModel):
     status: Literal["speak", "saved", "failed", "stopped"]  # "speak" means: say the word now.
     step: int = 0  # Which repetition RT is waiting for, starting at 1.
     steps: int = 0
-    text: str = ""  # Why it failed, in words for the user.
+    text: str = ""  # Why it failed, or why RT asks once more, in words for the user.
 
 
 class NotebookShown(BaseModel):

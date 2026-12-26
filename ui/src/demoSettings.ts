@@ -53,7 +53,10 @@ export function pretendSettings(send: (event: RtEvent) => void, kind: string) {
     send({ type: 'recording', name, status, step: 0, steps: 0, text })
   }
 
-  /** Pretend to hear a word three times. The name "fail" shows what a failed recording looks like. */
+  /**
+   * Pretend to hear a word three times. The name "fail" shows what a failed recording looks like,
+   * and "again" shows RT asking once more.
+   */
   async function record(name: string): Promise<void> {
     const mine = ++take
     recording = name
@@ -64,8 +67,9 @@ export function pretendSettings(send: (event: RtEvent) => void, kind: string) {
     }
     if (!(await wait(500))) return
     send({ type: 'state', state: 'listening' })
-    for (let step = 1; step <= STEPS; step++) {
-      send({ type: 'recording', name, status: 'speak', step, steps: STEPS, text: '' })
+    for (let step = 1; step <= (name === 'again' ? STEPS + 1 : STEPS); step++) {
+      const text = step > STEPS ? 'One recording sounded different from the others, so once more, please.' : ''
+      send({ type: 'recording', name, status: 'speak', step, steps: Math.max(step, STEPS), text })
       // Silence, then one spoken word that gets louder and quieter again.
       for (let t = 0; t < 1; t += 0.025) {
         send({ type: 'level', value: t < 0.4 ? 0.04 : 0.9 * Math.sin(((t - 0.4) / 0.6) * Math.PI) })

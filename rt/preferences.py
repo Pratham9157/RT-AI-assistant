@@ -28,7 +28,8 @@ from rt.events import (
 from rt.server import Hub
 from rt.setup import start_with_windows
 
-STEPS = 3  # How often the user says a new wake word. More would be tiring, and fewer is unreliable.
+ONCE_MORE = "One recording sounded different from the others, so once more, please."
+NO_MODEL = "RT could not load what it needs to compare recordings. Please check the internet connection."
 # A change to one of these only takes effect when the microphone is opened again.
 FOR_LISTENING = ("wake_word_enabled", "wake_words", "language")
 
@@ -154,7 +155,8 @@ class Preferences:
     async def _record(self, name: str) -> None:
         """Ask for the word several times, learn it, and tell the window how it went."""
         from rt.voice.listener import record_sample
-        from rt.voice.wake import save_recorded_word
+        from rt.voice.models import whisper_model
+        from rt.voice.wake import MAX_SAMPLES, MIN_SAMPLES, RecordAgain, save_recorded_word
 
         loop, stop, samples = asyncio.get_running_loop(), threading.Event(), []
         status, text = "stopped", ""
@@ -167,12 +169,28 @@ class Preferences:
         try:
             if not self._voice:
                 raise ValueError("RT was started without voice. Restart it without --text-only to record.")
+            # Load this first, or a problem with it would only appear after the user has spoken.
+            try:
+                await asyncio.to_thread(whisper_model)
+            except Exception as error:
+                raise ValueError(NO_MODEL) from error
             await self._hub.emit(StateChanged(state="listening"))
-            for step in range(1, STEPS + 1):
-                await self._hub.emit(Recording(name=name, status="speak", step=step, steps=STEPS))
+            while status != "saved":
+                step = len(samples) + 1
+                more = ONCE_MORE if step > MIN_SAMPLES else ""
+                await self._hub.emit(
+                    Recording(name=name, status="speak", step=step, steps=max(step, MIN_SAMPLES), text=more)
+                )
                 samples.append(await asyncio.to_thread(record_sample, show_level, stop=stop))
-            await asyncio.to_thread(save_recorded_word, name, samples)
-            status = "saved"
+                if step < MIN_SAMPLES:
+                    continue
+                try:
+                    await asyncio.to_thread(save_recorded_word, name, samples)
+                    status = "saved"
+                except RecordAgain:
+                    # A cough or a cut-off start is normal, so ask again instead of giving up.
+                    if step == MAX_SAMPLES:
+                        raise
         except (TimeoutError, ValueError) as error:  # These are written for the user.
             status, text = "failed", str(error)
         except Exception:  # The sound system has many error types, and all mean the same to the user.

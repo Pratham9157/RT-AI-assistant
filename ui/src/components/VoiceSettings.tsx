@@ -138,7 +138,7 @@ export function VoiceSettings({ shown, recording, meter, onEdit, onRecord, onSto
       />
       <Words
         title="Recorded wake words"
-        about="RT learns the sound of your own voice, so any word in any language works. Longer words work better. You say it three times. If a screen reader is talking, use headphones, or RT may record its voice."
+        about="RT learns the sound of your own voice, so any word in any language works, short ones too. You say it three times, and sometimes once more. If a screen reader is talking, use headphones, or RT may record its voice."
         label="Name of the word to record"
         action="Record"
         words={recorded}
@@ -282,11 +282,12 @@ function Progress({ recording, wakeOn, meter }: ProgressProps) {
     const name = <span lang={LANG[scriptOf(recording.name)]}>“{recording.name}”</span>
     switch (recording.status) {
       case 'speak':
-        // Step 0 is set by the window itself, while the core opens the microphone.
-        if (recording.step === 0) return <p className="text-lg text-mist">Opening the microphone…</p>
+        // Step 0 is set by the window itself, while the core loads what it needs and opens the microphone.
+        if (recording.step === 0) return <p className="text-lg text-mist">Getting ready…</p>
         return (
           <>
             <p className="text-2xl font-semibold wrap-anywhere">Say {name} now</p>
+            {recording.text && <p>{recording.text}</p>}
             <p className="text-mist">
               Time {recording.step} of {recording.steps}. Then wait for the next step.
             </p>

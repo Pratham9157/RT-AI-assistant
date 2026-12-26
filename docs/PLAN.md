@@ -195,12 +195,13 @@ own servers, and RT skips those.
 
 ## 5. Known risks, with test results
 
-All audio tests so far used computer-generated voices. Real voices, microphones and
-rooms still need testing.
+Most audio tests used computer-generated voices. Recorded wake words were tested with public
+recordings of real people. The owner's own voice, microphone and room still need testing.
 
 | Risk | What we found | What we do |
 |---|---|---|
 | "RT" is a very short wake word | Vosk alone heard 7 of 9 new calls but woke wrongly on 7 of 10 hard near-misses, such as "Article" and "આરતી" | Vosk triggers, then Whisper checks. Whisper "base" alone gave 1 wrong wake in 22, and heard 11 of 19 real calls before sound-alike spellings such as "Artie" are accepted. Recorded wake words and a shortcut are also offered |
+| A recorded wake word can be short, and nobody says a word twice in the same way | With real people and one-syllable words, the first rules accepted only 38 of 508 sets of three recordings. The new rules accept about 72% after three, and heard 100 of 110 calls. In 1.4 hours of people reading aloud, RT woke once by mistake | Compare the shape of the sound, then Whisper's view of it. Ask for a fourth or fifth recording instead of giving up |
 | The free voice service refuses bursts | 22 requests at once failed; 3 at a time worked | Limit, retry, then use an offline Windows voice |
 | Offline backup voices | Only English is installed on the test PC | Show the reply as text when no matching voice exists |
 | Offline, the language is a guess | With automatic language, 60 of 72 Hindi and Gujarati recordings got the right one, and 12 of 16 English ones | Choose one language in Settings, or save a free Groq or Gemini key |

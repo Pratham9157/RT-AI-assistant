@@ -7,7 +7,8 @@ very light, so it listens to every sentence, but it knows only the wake words an
 easily. When it hears one, the slower and more careful Whisper checks the same sound.
 
 Recorded words are said by the user a few times and can be in any language. RT compares the
-pattern of the sound itself, so no speech model has to know the word.
+sound itself, so no speech model has to know the word. This also has two stages: a light comparison
+of the sound's shape, and then Whisper's view of the same sound.
 """
 
 import difflib
@@ -145,6 +146,14 @@ WORDS_FOLDER = models.MODELS_FOLDER.parent / "wake_words"
 MIN_SAMPLES, MAX_SAMPLES = 3, 5
 FRAME = 320  # Samples described by one row of a sound pattern: 20 ms.
 
+# These numbers were measured with recordings of real people saying one-syllable words such as "go",
+# and of real people reading aloud. See docs/decisions/003-two-stage-wake-word.md.
+WORTH_CHECKING = 3.6  # Above this difference in shape, Whisper is not asked.
+VIEW_WEIGHT = 4  # Makes a difference in Whisper's view count about as much as one in shape.
+LIMIT = 4.3  # The largest difference in both together that still wakes RT.
+LEARN_LIMIT = 4.6  # The same between two recordings. A little more, so that few people must repeat.
+SHORTEST = 0.2  # Seconds, including the 0.1 of quiet that speech_part() keeps. Less is only a click.
+
 
 @functools.cache
 def _mel() -> Any:
@@ -168,32 +177,60 @@ def sound_pattern(pcm: np.ndarray) -> np.ndarray:
     return (pattern - pattern.mean(axis=0)) / (pattern.std(axis=0) + 1e-6)
 
 
-def _distance(sample: np.ndarray, heard: np.ndarray) -> tuple[float, int]:
+def whisper_view(pcm: np.ndarray) -> np.ndarray:
+    """Describe sound as Whisper's first half sees it, with 512 numbers for every 20 ms.
+
+    Whisper learned from very many voices which differences matter in speech. Only its second half
+    turns sound into the words of a language, so this works for any word.
+    """
+    # Whisper expects a longer sound, so add silence. The rows that describe it are left out again.
+    padded = np.pad(pcm, (0, max(0, 2 * audio.MIC_RATE - len(pcm))))
+    view = np.array(models.whisper_model().encode(_mel()(padded.astype(np.float32) / 32768)))[0]
+    view = view[: max(1, len(pcm) // FRAME)]
+    return view / np.linalg.norm(view, axis=1, keepdims=True)
+
+
+def _best_fit(apart: np.ndarray) -> tuple[float, int]:
     """Look for a sample anywhere in some speech. Returns the difference and where the best fit ends.
 
-    This is dynamic time warping. It stretches or squeezes time to find the best fit, because
-    nobody says a word at exactly the same speed twice.
+    apart holds the difference between each row of the sample and each row of the speech. This is
+    dynamic time warping. It stretches or squeezes time to find the best fit, because nobody says a
+    word at exactly the same speed twice.
     """
-    apart = np.sqrt(((sample[:, None] - heard[None]) ** 2).sum(axis=-1))
-    best = [0.0] * (len(heard) + 1)  # Zero everywhere, because the word may start at any point.
+    best = [0.0] * (apart.shape[1] + 1)  # Zero everywhere, because the word may start at any point.
     for row in apart.tolist():
         previous, best = best, [np.inf]
         for j, cost in enumerate(row):
             best.append(cost + min(previous[j], previous[j + 1], best[j]))
     end = int(np.argmin(best))
-    return best[end] / len(sample), end
+    return best[end] / len(apart), end
+
+
+def _shape_difference(sample: np.ndarray, heard: np.ndarray) -> tuple[float, int]:
+    """Compare two sound patterns. Also returns where the best fit ends."""
+    return _best_fit(np.sqrt(((sample[:, None] - heard[None]) ** 2).sum(axis=-1)))
+
+
+def _view_difference(sample: np.ndarray, heard: np.ndarray) -> float:
+    """Compare two of Whisper's views. 0 means equal."""
+    return _best_fit(1 - sample @ heard.T)[0]
 
 
 @dataclass(frozen=True)
 class RecordedWord:
-    """A wake word the user recorded. It holds sound patterns, not the recordings."""
+    """A wake word the user recorded. It holds descriptions of the sound, not the recordings."""
 
     name: str
-    patterns: list[np.ndarray]
-    limit: float  # The largest difference that still counts as this word.
+    patterns: list[np.ndarray]  # From sound_pattern(), one for each recording.
+    views: list[np.ndarray]  # From whisper_view(), in the same order.
+
+    @property
+    def length(self) -> int:
+        """The length of the longest recording, in samples."""
+        return max(len(pattern) for pattern in self.patterns) * FRAME
 
     def find(self, pcm: np.ndarray) -> tuple[float, int] | None:
-        """Look for the word at the end of some speech. Returns the difference and where it ended."""
+        """Look for the word's shape at the end of some speech. Returns the difference and its end."""
         results = []
         for pattern in self.patterns:
             # Only look at slightly more than the word's length, because the speech around it would
@@ -201,34 +238,49 @@ class RecordedWord:
             start = max(0, len(pcm) - int(1.3 * len(pattern) * FRAME))
             if len(pcm) - start < 0.6 * len(pattern) * FRAME:
                 continue  # Not enough speech yet.
-            difference, end = _distance(pattern, sound_pattern(pcm[start:]))
+            difference, end = _shape_difference(pattern, sound_pattern(pcm[start:]))
             results.append((difference, start + end * FRAME))
         best = min(results, default=None)
-        return best if best and best[0] <= self.limit else None
+        return best if best and best[0] <= WORTH_CHECKING else None
+
+    def confirm(self, pcm: np.ndarray, difference: float, end: int) -> bool:
+        """Ask Whisper about the place find() returned, and decide with both results."""
+        view = whisper_view(pcm[max(0, end - int(1.3 * self.length)) : end + 1600])
+        return difference + VIEW_WEIGHT * min(_view_difference(v, view) for v in self.views) <= LIMIT
+
+
+class RecordAgain(ValueError):
+    """Too few recordings match each other, but one more could be enough."""
 
 
 def learn_word(name: str, samples: list[np.ndarray]) -> RecordedWord:
     """Turn 3 to 5 recordings of a word into a wake word.
 
-    Raises ValueError with a message for the user if the recordings are not good enough.
+    A recording counts if it is like at least one of the others. This leaves out one with a cough
+    or a missing start. Raises RecordAgain, with a message for the user, if fewer than 3 count.
     """
     if not MIN_SAMPLES <= len(samples) <= MAX_SAMPLES:
         raise ValueError(f"Please record the word {MIN_SAMPLES} to {MAX_SAMPLES} times.")
     trimmed = [sample[slice(*audio.speech_part(sample))] for sample in samples]
-    if min(len(sample) for sample in trimmed) < 0.4 * audio.MIC_RATE:
-        raise ValueError(
-            "That word is very short, so other speech could wake RT. Please choose a longer one."
-        )
-    patterns = [sound_pattern(sample) for sample in trimmed]
-    # See how much the user's own recordings differ, and allow slightly more than that. In our tests
-    # other speech never came below 3.2, so the limit always stays under that.
-    closest = [
-        min(_distance(other, pattern)[0] for j, other in enumerate(patterns) if j != i)
-        for i, pattern in enumerate(patterns)
+    takes = [
+        (sound_pattern(sample), whisper_view(sample))
+        for sample in trimmed
+        if len(sample) >= SHORTEST * audio.MIC_RATE
     ]
-    if max(closest) > 2.6:
-        raise ValueError("The recordings sound too different. Please say the same word clearly each time.")
-    return RecordedWord(name, patterns, limit=min(2.9, 1.2 * max(closest) + 0.1))
+
+    def alike(one: int, other: int) -> bool:
+        """Compare two recordings the way RT compares a call with a recording."""
+        shape, _ = _shape_difference(takes[other][0], takes[one][0])
+        return shape + VIEW_WEIGHT * _view_difference(takes[other][1], takes[one][1]) <= LEARN_LIMIT
+
+    every = range(len(takes))
+    good = [takes[i] for i in every if any(alike(i, j) for j in every if j != i)]
+    if len(good) < MIN_SAMPLES:
+        raise RecordAgain(
+            "RT could not match your recordings with each other. "
+            "A quieter room, or being closer to the microphone, usually helps. Please try again."
+        )
+    return RecordedWord(name, [pattern for pattern, _ in good], [view for _, view in good])
 
 
 def _word_file(name: str) -> Path:
@@ -240,7 +292,9 @@ def save_recorded_word(name: str, samples: list[np.ndarray]) -> None:
     """Learn a word and keep it. This is what the Settings screen calls after recording."""
     word = learn_word(name, samples)
     WORDS_FOLDER.mkdir(parents=True, exist_ok=True)
-    np.savez(_word_file(name), *word.patterns, name=name, limit=word.limit)
+    parts = {f"pattern{i}": pattern for i, pattern in enumerate(word.patterns)}
+    parts |= {f"view{i}": view for i, view in enumerate(word.views)}
+    np.savez(_word_file(name), name=name, **parts)
 
 
 def recorded_words() -> list[RecordedWord]:
@@ -249,8 +303,11 @@ def recorded_words() -> list[RecordedWord]:
     for file in sorted(WORDS_FOLDER.glob("*.npz")):
         try:
             with np.load(file, allow_pickle=False) as saved:  # Pickled files could run code.
-                patterns = [saved[key] for key in saved.files if key.startswith("arr_")]
-                words.append(RecordedWord(str(saved["name"]), patterns, float(saved["limit"])))
+                count = sum(key.startswith("pattern") for key in saved.files)
+                patterns = [saved[f"pattern{i}"] for i in range(count)]
+                views = [saved[f"view{i}"] for i in range(count)]
+                if patterns:  # Version 0.2.1 kept no views, so its words must be recorded again.
+                    words.append(RecordedWord(str(saved["name"]), patterns, views))
         except (OSError, EOFError, ValueError, KeyError, zipfile.BadZipFile):
             continue
     return words
@@ -284,8 +341,9 @@ class WakeDetector:
                 else:
                     self.typed.append(typed_word(text))
                     self._phrases.append(phrase)
-        if self._phrases:
+        if self._phrases or recorded:
             self._whisper = models.whisper_model(progress)
+        if self._phrases:
             # "[unk]" stands for all other speech.
             words = {" ".join(phrase) for phrase in self._phrases} | {"hey", "hello", "okay", "[unk]"}
             self._grammar = json.dumps(sorted(words))
@@ -300,7 +358,8 @@ class WakeDetector:
         self._finished = False  # True once this sentence cannot contain a wake word any more.
         self._refused = False  # True once Whisper found that Vosk was wrong about this sentence.
         self._since_check = 0  # Blocks since the recorded words were last compared.
-        self._best: tuple[float, int] | None = None  # The best match with a recorded word so far.
+        # For each recorded word: the best match so far, and whether Whisper was asked about it.
+        self._best: dict[str, tuple[float, int, bool]] = {}
 
     def hear(self, block: np.ndarray, last: bool = False) -> np.ndarray | None:
         """Take the next bit of the sentence.
@@ -313,16 +372,17 @@ class WakeDetector:
         self._heard.append(block)
         self._length += len(block)
         end = self._check_typed(block, last) if self._phrases and not self._refused else None
+        full = self._length > GIVE_UP * audio.MIC_RATE
         # The typed check may have ended this sentence, and then there is nothing left to compare.
         if end is None and self._recorded and self._heard:
-            end = self._check_recorded(last)
+            end = self._check_recorded(last or full)
         if end is not None:
             rest = np.concatenate(self._heard)[end:]
             self.begin(self._echo)
             return rest
         # Stop spending effort on a long sentence. While RT speaks there are no clear sentences,
         # so start again instead, which also keeps the memory use small.
-        if self._length > GIVE_UP * audio.MIC_RATE:
+        if full:
             if self._echo:
                 # Keep the last part, so that a wake word across the join is still heard whole.
                 recent = np.concatenate(self._heard)[-int(1.5 * audio.MIC_RATE) :]
@@ -399,11 +459,17 @@ class WakeDetector:
             return None
         self._since_check = 0
         pcm = np.concatenate(self._heard)
-        found = min((match for word in self._recorded if (match := word.find(pcm))), default=None)
-        # The first match can come before the word is complete. So wait until it stops improving,
-        # or the rest of the word would be taken for the start of the command.
-        if found and (self._best is None or found[0] < self._best[0]):
-            self._best = found
-            if not last:
-                return None
-        return self._best[1] if self._best else None
+        for word in self._recorded:
+            found, best = word.find(pcm), self._best.get(word.name)
+            early = found and (self._echo or found[1] - word.length <= START_WITHIN * audio.MIC_RATE)
+            # The first match can come before the word is complete. So wait until it stops improving,
+            # or the rest of the word would be taken for the start of the command.
+            if early and (best is None or found[0] < best[0]):
+                self._best[word.name] = best = (*found, False)
+                if not last:
+                    continue
+            if best and not best[2]:
+                self._best[word.name] = (best[0], best[1], True)
+                if word.confirm(pcm, best[0], best[1]):
+                    return best[1]
+        return None

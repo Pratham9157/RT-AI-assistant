@@ -113,7 +113,7 @@ export interface Recording {
   status: 'speak' | 'saved' | 'failed' | 'stopped' // "speak" means: say the word now.
   step: number // Which repetition RT is waiting for, starting at 1.
   steps: number
-  text: string // Why it failed, in words for the user.
+  text: string // Why it failed, or why RT asks once more, in words for the user.
 }
 
 /** One thing the user asked RT to remember. */

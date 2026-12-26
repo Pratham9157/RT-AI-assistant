@@ -10,7 +10,7 @@ import pytest
 from rt.config import Settings, load_settings
 from rt.events import Error, Recording, SettingsShown, Stop, parse_client_message
 from rt.preferences import Preferences
-from rt.voice import listener, wake
+from rt.voice import listener, models, wake
 
 
 class World:
@@ -99,8 +99,9 @@ def world(tmp_path, monkeypatch):
     # Replaced for every test, so none can ever change what starts with the real Windows.
     monkeypatch.setattr("rt.preferences.start_with_windows", lambda on: here.log.append(f"startup {on}"))
     monkeypatch.setattr(listener, "record_sample", record)
+    monkeypatch.setattr(models, "whisper_model", lambda: None)
     monkeypatch.setattr(wake, "save_recorded_word", save_word)
-    monkeypatch.setattr(wake, "recorded_words", lambda: [wake.RecordedWord(n, [], 1) for n in here.words])
+    monkeypatch.setattr(wake, "recorded_words", lambda: [wake.RecordedWord(n, [], []) for n in here.words])
     monkeypatch.setattr(wake, "delete_recorded_word", here.words.remove)
     return here
 
@@ -239,6 +240,47 @@ def test_recording_a_wake_word(world):
     assert world.log == ["app silent", "mic free", "recorded", "recorded", "recorded",
                          "learned जार्विस from ['sound', 'sound', 'sound']", "mic back", "mic restarted",
                          "app closed"]  # fmt: skip
+
+
+@pytest.mark.parametrize("enough", [4, 5, None])
+def test_rt_asks_once_more(world, monkeypatch, enough):
+    """If the recordings do not match, RT asks again, up to five times, and then explains."""
+
+    def save_word(name, samples):
+        """Need a certain number of recordings."""
+        if enough is None or len(samples) < enough:
+            raise wake.RecordAgain("Please try a quieter room.")
+        world.words.append(name)
+
+    async def steps(send, preferences):
+        """Record a word."""
+        monkeypatch.setattr(wake, "save_recorded_word", save_word)
+        await send(type="record_word", name="go")
+        await finished(world, "saved" if enough else "failed")
+
+    world.play(steps)
+    asked = [(e.step, e.steps, bool(e.text)) for e in world.events if isinstance(e, Recording) and e.step]
+    assert asked == [(1, 3, False), (2, 3, False), (3, 3, False), (4, 4, True), (5, 5, True)][: enough or 5]
+    assert world.words == (["go"] if enough else [])
+    assert world.last(Recording).text == ("" if enough else "Please try a quieter room.")
+
+
+def test_missing_speech_model_is_explained_before_recording(world, monkeypatch):
+    """Without internet on the first day, the user is not asked to speak for nothing."""
+
+    def offline():
+        """Fail as a download does."""
+        raise OSError("getaddrinfo failed")
+
+    async def steps(send, preferences):
+        """Try to record."""
+        monkeypatch.setattr(models, "whisper_model", offline)
+        await send(type="record_word", name="x")
+        await finished(world, "failed")
+
+    world.play(steps)
+    text = world.last(Recording).text
+    assert "internet" in text and "getaddrinfo" not in text and "recorded" not in world.log
 
 
 @pytest.mark.parametrize(

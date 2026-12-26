@@ -713,3 +713,34 @@ hid the "no" in friendly words, once gave a wrong reason, and nothing in the win
 - **Not checked:** the new answer with Gemini, Groq and Grok, because there are no keys, and how the sentences
   sound aloud. llama3.2:3b never used `cannot_do`. After a refused action, RT's own sentence was added in 2 of
   2 tries.
+
+## 35. Short wake words work, and recording works with real voices: 2026-12-26 12:11
+
+The owner tried version 2 and reported two problems: RT refused short wake words, and recording one ended
+with "say the same word clearly" although they did. Both were RT's fault. This entry is version 0.2.2.
+
+First the problem was measured with public recordings of real people. The old rules would have refused
+470 of 508 people's words: 254 as too short and 216 as too different. Computer-generated voices had hidden this.
+
+| File, in order | What changed | Why |
+|---|---|---|
+| `rt/voice/wake.py` | Recorded words are compared in two stages, the shape of the sound and then Whisper's view of it | Together they tell words apart well enough to allow for how people really speak |
+| `rt/voice/wake.py` | No smallest length. The word must start a sentence | Short words work, and talk in the room rarely wakes RT |
+| `rt/voice/wake.py` | One bad recording is left out | A cough should not spoil the others |
+| `rt/preferences.py` | Asks for a fourth or fifth recording instead of failing. Loads Whisper first | Before, the user had to start again |
+| `ui/src/components/VoiceSettings.tsx`, `rt/events.py`, `ui/src/events.ts` | The window says why RT asks once more | |
+| `ui/src/demoSettings.ts`, `ui/screenshots/` | The demo shows it for the name "again". 2 pictures taken again | |
+| `docs/decisions/003-two-stage-wake-word.md`, `docs/PLAN.md`, `README.md`, `pyproject.toml` | The measurements, the reasons and version 0.2.2 | |
+| `tests/`, `ui/src/components/screens.test.tsx` | New tests | |
+
+- **How the new limits were chosen:** RT learned a word from three recordings of a person. Then it heard that
+  person's other recordings, other words, other people, and people reading aloud. The limits are where it
+  hears most calls and almost nothing else. The table is in decision 003.
+- **Found on the way:** while RT speaks, it listens in parts of 3.5 seconds. A short word was lost if it
+  ended just where two parts meet, at 2 of 90 moments. Now RT decides before it starts a new part.
+- **Learned:** a limit chosen with computer-generated voices says little about people. And when a user is
+  told "you did it wrong", check first whether the program is wrong.
+- **Checked:** 10 rules were broken one at a time. Tests noticed 8, and the 2 others got better tests.
+- **Not checked:** the owner's own voice and microphone, and Hindi or Gujarati words by real people, because
+  the recordings were in English. Three different words said one after another are learned as one word
+  in about 3 of 100 cases.

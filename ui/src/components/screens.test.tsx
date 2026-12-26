@@ -293,6 +293,14 @@ test('Escape cancels a recording first, and then closes Settings', () => {
   expect(document.activeElement).toBe(control('Settings'))
 })
 
+test('when RT needs one more recording, it says why', () => {
+  open()
+  tell({ type: 'recording', name: 'go', status: 'speak', step: 4, steps: 4, text: 'Once more, please.' })
+  expect(document.body.textContent).toContain('Say “go” now')
+  expect(document.body.textContent).toContain('Once more, please.')
+  expect(document.body.textContent).toContain('Time 4 of 4')
+})
+
 test('after a failed recording the reason is shown and the name is kept for another try', () => {
   open()
   type('Name of the word to record', 'Dost')

@@ -54,7 +54,8 @@ A Groq or Gemini key should also make RT understand speech better. Without one, 
 - Press the microphone button, or **Ctrl + Win + R** in any app, and speak.
 - Choose a female or a male voice in Settings. Both speak all three languages.
 - Or turn on the wake word in Settings, and say "RT, open Chrome". The microphone then stays open, but sound stays on your PC until RT hears its name.
-- "RT" is short, so it sometimes wakes by mistake. You can type a longer wake word in English letters, or record any word in your own voice.
+- You can also type other wake words in English letters, or record any word in your own voice, in any language. Short words such as "go" work too. You say it three times, and sometimes once more.
+- RT sometimes wakes by mistake, or misses a call. If that happens often, try another word, or record it again in the room where you use it.
 
 ![The voice settings: language, spoken replies and wake words](ui/screenshots/settings-full-2-voice.png)
 

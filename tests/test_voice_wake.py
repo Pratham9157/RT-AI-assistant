@@ -194,9 +194,26 @@ HELLO = (300, 900, 2000)
 
 @pytest.fixture
 def folder(monkeypatch, tmp_path):
-    """Keep recorded words in a temporary folder."""
-    monkeypatch.setattr(wake, "WORDS_FOLDER", tmp_path / "words")
-    return tmp_path / "words"
+    """Keep recorded words in a temporary folder. A stand-in for Whisper tells pitches apart."""
+    here = SimpleNamespace(words=tmp_path / "words", agrees=True, asked=0)
+
+    def encode(bands):
+        """Describe every 20 ms by its strongest pitches, or by nonsense if Whisper should disagree."""
+        here.asked += 1
+        view = np.exp(3 * (bands.T[None, ::2] - bands.max()))
+        return view if here.agrees else np.random.default_rng(here.asked).normal(size=view.shape)
+
+    monkeypatch.setattr(wake, "WORDS_FOLDER", here.words)
+    monkeypatch.setattr(models, "whisper_model", lambda progress=None: SimpleNamespace(encode=encode))
+    return here
+
+
+def wakes(detector, sound):
+    """Feed a sentence in small blocks, ending with a pause. Returns whether RT woke."""
+    detector.begin()
+    blocks = [sound[i : i + audio.BLOCK] for i in range(0, len(sound), audio.BLOCK)]
+    results = [detector.hear(block, last=i == len(blocks) - 1) for i, block in enumerate(blocks)]
+    return any(result is not None for result in results)
 
 
 def test_recorded_word_wakes_in_any_language(folder):
@@ -206,36 +223,77 @@ def test_recorded_word_wakes_in_any_language(folder):
     assert learned.name == "सुनो / ../x"
     detector = wake.WakeDetector([], [learned])
 
-    def wakes(sound):
-        """Feed a sound in small blocks, ending with a pause."""
-        detector.begin()
-        blocks = [sound[i : i + audio.BLOCK] for i in range(0, len(sound), audio.BLOCK)]
-        results = [detector.hear(block, last=i == len(blocks) - 1) for i, block in enumerate(blocks)]
-        return any(result is not None for result in results)
-
-    assert wakes(word(HELLO, 1.05, 9))
-    assert not wakes(word((2000, 900, 300), 1.05, 9))
-    assert not wakes(word((500, 500, 500), 1.0, 9))
+    assert wakes(detector, word(HELLO, 1.05, 9))
+    assert not wakes(detector, word((2000, 900, 300), 1.05, 9))
+    assert not wakes(detector, word((500, 500, 500), 1.0, 9))
 
     wake.delete_recorded_word("सुनो / ../x")
     assert wake.recorded_words() == []
+
+
+def test_short_words_work_beside_others(folder):
+    """A word of a quarter of a second is learned like any other, and each word wakes RT."""
+    wake.save_recorded_word("go", [word((400, 1500), s, i) for i, s in enumerate((0.55, 0.6, 0.65))])
+    wake.save_recorded_word("hello", [word(HELLO, s, i) for i, s in enumerate((0.9, 1.0, 1.15))])
+    detector = wake.WakeDetector([], wake.recorded_words())
+    assert wakes(detector, word((400, 1500), 0.62, 9)) and wakes(detector, word(HELLO, 1.05, 9))
+    assert not wakes(detector, word((1500, 400), 0.62, 9))
+
+
+def test_whisper_must_agree_about_a_recorded_word(folder):
+    """A sound with the right shape is not enough, and Whisper is not asked again and again."""
+    wake.save_recorded_word("hello", [word(HELLO, s, i) for i, s in enumerate((0.9, 1.0, 1.15))])
+    detector = wake.WakeDetector([], wake.recorded_words())
+    folder.agrees, folder.asked = False, 0
+    assert not wakes(detector, np.concatenate([word(HELLO, 1.05, 9), word((600,) * 6)]))
+    assert folder.asked == 1
+
+
+def test_a_recorded_word_must_start_the_sentence(folder):
+    """The same word in the middle of a sentence is ignored."""
+    wake.save_recorded_word("hello", [word(HELLO, s, i) for i, s in enumerate((0.9, 1.0, 1.15))])
+    detector = wake.WakeDetector([], wake.recorded_words())
+    assert not wakes(detector, np.concatenate([word((600,) * 10), word(HELLO, 1.05, 9)]))
+
+
+def test_a_recorded_word_interrupts_rt_at_any_moment(folder):
+    """While RT speaks, sound is examined in parts of 3.5 seconds. No word is lost between two parts."""
+    detector = wake.WakeDetector(
+        [], [wake.learn_word("go", [word((400, 1500), s, i) for i, s in enumerate((0.8, 0.85, 0.9))])]
+    )
+    voice, call = word((600,) * 30)[4000:], word((400, 1500), 0.85, 9)[3000:-3000]
+    for blocks in range(25, 77):
+        sound = np.concatenate([voice[: blocks * audio.BLOCK], call, voice[: 24 * audio.BLOCK]])
+        detector.begin(echo=True)
+        parts = range(0, len(sound), audio.BLOCK)
+        assert any(detector.hear(sound[i : i + audio.BLOCK]) is not None for i in parts), blocks
+
+
+def test_a_bad_recording_is_left_out(folder):
+    """Three recordings must match. A fourth one makes up for one with a cough."""
+    good = [word(HELLO, s, i) for i, s in enumerate((0.9, 1.0, 1.15))]
+    cough = word((5000, 200, 6000), 0.7)
+    with pytest.raises(wake.RecordAgain, match="quieter room"):
+        wake.learn_word("x", [good[0], cough, good[1]])
+    assert len(wake.learn_word("x", [good[0], cough, *good[1:]]).patterns) == 3
 
 
 def test_only_sound_patterns_are_saved(folder):
     """The recordings themselves are never written to disk."""
     samples = [word(HELLO, 1.0, i) for i in range(3)]
     wake.save_recorded_word("hello", samples)
-    (file,) = folder.iterdir()
+    (file,) = folder.words.iterdir()
     assert file.suffix == ".npz" and file.stem.isalnum()
     with np.load(file) as saved:
-        assert all(saved[key].size < len(samples[0]) / 10 for key in saved.files)
+        assert sorted(saved.files) == ["name", *(f"{k}{i}" for k in ("pattern", "view") for i in range(3))]
+        assert len(saved["pattern0"]) < 60 and saved["pattern0"].shape[1] == 13
 
 
 def test_damaged_word_does_not_break_the_others(folder):
     """One unreadable file is skipped."""
     wake.save_recorded_word("hello", [word(HELLO, 1.0, i) for i in range(3)])
-    (folder / "0000.npz").write_bytes(b"damaged")
-    (folder / "0001.npz").write_bytes(b"")
+    (folder.words / "0000.npz").write_bytes(b"damaged")
+    (folder.words / "0001.npz").write_bytes(b"")
     assert [w.name for w in wake.recorded_words()] == ["hello"]
 
 
@@ -244,10 +302,9 @@ def test_bad_recordings_are_explained(folder):
     good = word(HELLO)
     with pytest.raises(ValueError, match="3 to 5 times"):
         wake.save_recorded_word("x", [good, good])
-    with pytest.raises(ValueError, match="too different"):
+    for bad in (word((300,), 0.2), np.zeros(16_000, np.int16)):  # A click, and silence.
+        with pytest.raises(wake.RecordAgain):
+            wake.save_recorded_word("x", [bad] * 3)
+    with pytest.raises(wake.RecordAgain):
         wake.save_recorded_word("x", [good, word((2000, 300, 4000)), word((700, 5000, 200))])
-    with pytest.raises(ValueError, match="very short"):
-        wake.save_recorded_word("x", [word((300,))] * 3)
-    with pytest.raises(ValueError, match="very short"):
-        wake.save_recorded_word("x", [np.zeros(16_000, np.int16)] * 3)
-    assert not folder.exists()
+    assert not folder.words.exists()
