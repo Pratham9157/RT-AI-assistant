@@ -32,6 +32,16 @@ export function isMissed({ at }: Reminder, now: Date): boolean {
   return now.getTime() - new Date(at).getTime() > LATE
 }
 
+/** The whole seconds until a moment, or 0 when it is over. Rounded up, so it shows 0 only when it is time. */
+export function secondsTo(at: string, now: Date): number {
+  return Math.max(0, Math.ceil((new Date(at).getTime() - now.getTime()) / 1000))
+}
+
+/** Whether a reminder rings within the hour, so that it is shown as a timer. */
+export function isSoon({ at, rang }: Reminder, now: Date): boolean {
+  return !rang && secondsTo(at, now) < 3600
+}
+
 /** How a reminder repeats, or '' if it rings once. */
 export function repeatOf({ at, repeat }: Reminder): string {
   const weekday = new Date(at).toLocaleDateString('en-GB', { weekday: 'long' })
@@ -46,6 +56,19 @@ export function clockAt(moment: number): string {
 /** The hours and minutes of a moment, such as "09:05". */
 export function clockText(date: Date): string {
   return [date.getHours(), date.getMinutes()].map((part) => String(part).padStart(2, '0')).join(':')
+}
+
+/** The seconds until a moment, counting down. */
+export function useSecondsTo(at: string): number {
+  const [left, setLeft] = useState(() => secondsTo(at, new Date()))
+  useEffect(() => {
+    /** Look at the clock again. A timer alone would be late more and more. */
+    const look = () => setLeft(secondsTo(at, new Date()))
+    look()
+    const timer = setInterval(look, 200)
+    return () => clearInterval(timer)
+  }, [at])
+  return left
 }
 
 /** The present time. It moves on by itself, so "Tomorrow" becomes "Today" while the window is open. */

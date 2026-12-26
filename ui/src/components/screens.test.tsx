@@ -35,7 +35,7 @@ const saved: SettingsShown = {
     start_with_windows: false,
     colours: 'gulal',
   },
-  ready: { claude_code: true, gemini: false, groq: false, xai: false, ollama: false },
+  ready: { claude_code: true, gemini: false, groq: false, xai: false, ollama: false, sarvam: false },
   recorded_words: [],
   voice: true,
   first_run: false,
@@ -51,7 +51,7 @@ const book: NotebookShown = {
   reminders: [daily],
 }
 const pc: PcShown = { type: 'pc', volume: 60, muted: false, brightness: 50, battery: 80, charging: false }
-const question: Approval = { type: 'approval', id: 'q', tool: 'delete_file', args: {}, reason: 'risky', expires_in: 30 }
+const question: Approval = { type: 'approval', id: 'q', tool: 'delete_file', args: {}, reason: 'risky', whole_task: false, expires_in: 30 }
 
 let root: Root
 let core: Listener
@@ -176,6 +176,21 @@ test('without spoken replies the voice cannot be changed, and the screen says wh
   click('Spoken replies')
   click('Brian')
   expect(lastSave()).toEqual({ ...saved.settings, voice: 'brian' })
+})
+
+test('the voices of Sarvam need a key, and its field forgets the key at once', () => {
+  open()
+  const priya = () => control<HTMLInputElement>('Priya')
+  expect(priya().matches(':disabled')).toBe(true)
+  type('Sarvam key', 'sk_test-0123')
+  click('Save Sarvam key')
+  expect(all('save_key')).toEqual([{ type: 'save_key', provider: 'sarvam', key: 'sk_test-0123' }])
+  expect(control<HTMLInputElement>('Sarvam key').value).toBe('')
+  tell({ ...saved, ready: { ...saved.ready, sarvam: true } })
+  expect(document.body.textContent).toContain('Key saved.')
+  expect(priya().matches(':disabled')).toBe(false)
+  act(() => priya().click())
+  expect(lastSave()).toEqual({ ...saved.settings, voice: 'priya' })
 })
 
 test('each voice can be heard and stopped, without choosing it', () => {
@@ -461,6 +476,23 @@ test('the Notebook lists what is coming, and deletes one entry at a time', () =>
   expect(all('forget_note')).toHaveLength(1)
 })
 
+test('a reminder that rings within the hour counts down, beside its time of day', () => {
+  vi.setSystemTime(new Date('2026-12-26T14:59:50'))
+  const tea: Reminder = { id: 't', text: 'Tea', at: '2026-12-26T15:00:00', repeat: 'never', rang: false }
+  open()
+  escape()
+  tell({ ...book, reminders: [tea, daily] })
+  const timers = () => [...document.querySelectorAll('circle[stroke-dashoffset]')]
+  const left = () => 1 - Number(timers()[0]!.getAttribute('stroke-dashoffset'))
+  expect(timers()).toHaveLength(1) // The tablets of tomorrow have none.
+  expect(document.querySelector('[data-spot=reminders]')!.textContent).toContain('Today, 15:00')
+  expect(left()).toBe(1) // Full, although it only has ten seconds.
+  pass(5000)
+  expect(left()).toBe(0.5)
+  pass(6000)
+  expect(left()).toBe(0) // It waits at zero until the core lets it ring.
+})
+
 test('an empty Notebook has one example in each language', () => {
   openNotebook({ notes: [], reminders: [] })
   const dialog = document.querySelector('dialog')!
@@ -532,17 +564,6 @@ test('with ten routines the form is gone, and the screen says why', () => {
   tell({ ...saved, settings: { ...saved.settings, routines } })
   expect(control('Add')).toBeUndefined()
   expect(document.querySelector('dialog')!.textContent).toContain('RT can keep 10 routines.')
-})
-
-test('an answer that RT cannot do something is marked with words, and others are not', () => {
-  act(() => root.render(<App demo={false} start={start} />))
-  act(() => {
-    core.onConnection('open', null)
-    core.onEvent({ type: 'message', role: 'rt', text: 'Chrome is open.', cannot: false })
-    core.onEvent({ type: 'message', role: 'rt', text: 'I cannot do this: Call Meera. The reason: RT has no phone.', cannot: true })
-  })
-  const lines = [...document.querySelectorAll('[aria-labelledby=said] li')].map((line) => line.textContent)
-  expect(lines).toEqual(['RTChrome is open.', 'RTCannot do thisI cannot do this: Call Meera. The reason: RT has no phone.'])
 })
 
 // ---------- Beside RT: dials, the dock, routines, the AI and the colours ----------

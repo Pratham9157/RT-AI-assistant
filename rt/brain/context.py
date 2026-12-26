@@ -41,8 +41,9 @@ ANSWER_IN = {
     "gu": "(RT adds: the user speaks Gujarati. Answer in Gujarati, not in Hindi.)",
 }
 OVERHEARD = (
-    "(RT adds: the microphone is open for a longer talk, so it also hears a TV, or people who talk to each "
-    "other. If these words are clearly not for you, request only not_for_me.)"
+    "(RT adds: the microphone is open for a longer talk, so it also hears a TV, people who talk to each "
+    "other, and noise. If these words are clearly not for you, or only a scrap without a meaning such as "
+    '"To.", request only not_for_me. Words that go on from what you two just talked about are for you.)'
 )
 
 

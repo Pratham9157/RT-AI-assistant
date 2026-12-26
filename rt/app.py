@@ -11,6 +11,7 @@ from collections.abc import Awaitable, Coroutine
 from datetime import datetime, timedelta
 from typing import Any, Protocol
 
+from rt.answers import more_than_no, nearly_yes, yes_or_no
 from rt.config import Settings, VoiceName
 from rt.events import (
     Action,
@@ -42,8 +43,8 @@ from rt.events import (
 )
 from rt.language import is_stop, language_of, one_of
 from rt.notebook import Notebook, Reminder
-from rt.questions import ASK_AGAIN, KEEP_SECRETS, spoken_choice, spoken_question
-from rt.safety import SafetyGate, Turn, yes_or_no
+from rt.questions import ASK_AGAIN, KEEP_SECRETS, SURE, doing, spoken_choice, spoken_question
+from rt.safety import SafetyGate, Turn
 from rt.server import Hub
 
 # What RT says when an open conversation begins and ends.
@@ -55,8 +56,13 @@ SAMPLE = (
     "नमस्ते, मैं RT हूँ। बताइए, आज क्या करना है? "
     "કેમ છો, હું RT છું. બોલો, આજે શું કરવાનું છે?"
 )
-# What RT says when a reminder rings.
-REMIND = {"gu": "યાદ અપાવું છું: {}", "hi": "याद दिला दूँ: {}", "en": "Reminder: {}"}
+# What people say while they listen. RT goes on speaking then, as a person would.
+HM = {
+    "hm", "hmm", "mhm", "uh huh", "ok", "okay", "right", "i see", "yes", "yeah", "wow", "nice",
+    "हम्म", "हाँ", "अच्छा", "ठीक है", "ओके", "जी", "वाह", "હમ્મ", "હં", "હા", "અચ્છા", "સારું", "ઠીક છે", "ઓકે", "વાહ",
+}  # fmt: skip
+# What RT says when a reminder rings. Its text is a whole sentence, such as "Your 10 seconds are up".
+REMIND = {"gu": "સાંભળો, {}", "hi": "सुनिए, {}", "en": "Hey, {}"}
 REMIND_LATE = {
     "gu": "આ રિમાઇન્ડર ચૂકાઈ ગયું હતું: {}",
     "hi": "यह रिमाइंडर छूट गया था: {}",
@@ -69,11 +75,12 @@ REMIND_LOCKED = {
     "en": "You have a reminder.",
 }
 LATE = timedelta(minutes=5)  # From here on, a reminder counts as missed. The same as in ui/src/time.ts.
-TICK = 1  # Seconds between two looks at the clock.
+TICK = 0.5  # Seconds between two looks at the clock.
 AFTER_PROBLEM = 60  # Seconds of rest, or a lasting problem would be told every second.
 MAX_WAITING = 4  # Requests in an open conversation. More means that people talk, and not to RT.
 CHOICE_TIME = 180  # Seconds to choose. Longer than for a yes or no, because the user may have to look.
 MAX_TO_SAY = 3  # More reminders than this are only shown. Hearing a long list helps nobody.
+SAY_REMINDER = 2  # How often RT says a reminder, if something cut it off the first time.
 
 # Actions that turn a dial of the window. The dial itself shows that they worked.
 DIALS = {"set_volume", "change_volume", "mute", "set_brightness", "media_control"}
@@ -88,18 +95,32 @@ NO_MICROPHONE = (
 class Brain(Protocol):
     """What this file needs from rt/brain/loop.py."""
 
-    def handle(self, text: str, overheard: bool = False) -> Awaitable[str]:
-        """Answer one request and return the reply. overheard: it may not have been meant for RT."""
+    def handle(self, text: str, overheard: bool = False, at: datetime | None = None) -> Awaitable[str]:
+        """Answer one request and return the reply.
+
+        overheard: it may not have been meant for RT. at: when the user said it, because it may have to wait.
+        """
+
+    def get_ready(self) -> None:
+        """Prepare for a request that comes in a moment."""
 
 
 class Speaker(Protocol):
     """What this file needs from rt/voice/speaker.py."""
+
+    paused: bool  # Whether resume() or stop() must still follow. Until then nothing else can be said.
 
     def say(self, text: str, voice: VoiceName | None = None) -> Awaitable[None]:
         """Speak with the chosen voice or another one, returning when finished or stopped."""
 
     def stop(self) -> None:
         """Go silent at once."""
+
+    def pause(self) -> None:
+        """Go silent at once, but keep the place."""
+
+    def resume(self) -> bool:
+        """Go on from there. Returns False if nothing was left to say."""
 
 
 class Listener(Protocol):
@@ -154,6 +175,9 @@ class App:
         self._working = asyncio.Lock()  # Held by the request being worked on, so two never overlap.
         self._question: Approval | None = None  # The question waiting for an answer, if any.
         self._yes_by_voice = False  # True once RT has really asked that question aloud.
+        self._nearly = False  # True once the user has said only "yes" to it, which needs a second one.
+        self._unclear = False  # True once RT has said that it did not understand the answer.
+        self._repeated = False  # True once RT has asked it all again, because the warning was cut off.
         self._asking_aloud: asyncio.Task[None] | None = None
         self._choice: Choice | None = None  # The question about how to go on, if any.
         self._chosen: asyncio.Future[str] | None = None  # Gets the answer to it.
@@ -166,6 +190,9 @@ class App:
         self._state: State = "idle"  # What RT does apart from listening.
         self._to_say: list[Reminder] = []  # Reminders that rang and were not said yet.
         self._saying: str | None = None  # The id of the one being said now.
+        self._one_voice = asyncio.Lock()  # So RT knows which of its sentences the user interrupts.
+        self._cuts = 0  # How often RT's voice was cut off. Tells whether a reminder was said to the end.
+        self._words = ""  # What RT says now, or said last.
         self._reminding: asyncio.Task[None] | None = None
         self._dials: PcShown | None = None  # What the window was told last.
         self._turned = asyncio.Event()  # Set when a dial was turned, so RT looks at them at once.
@@ -196,7 +223,8 @@ class App:
             # Forget anything said before the question. An "okay" from a moment ago is not an answer.
             self._stop_hearing()
             await self._show(self._state)  # If the window showed "Listening", that is over now.
-            self._question, self._yes_by_voice = event, False
+            self._question = event
+            self._yes_by_voice = self._nearly = self._unclear = self._repeated = False
             # The window ignores clicks until the question is really on screen, so a hidden window
             # must come forward. In a thread, because this waits for the window.
             await asyncio.to_thread(self._pc.show_window)
@@ -258,7 +286,7 @@ class App:
     async def _try_voice(self, voice: VoiceName) -> None:
         """Let the user hear one of the voices. Another one, or a request, replaces it at once."""
         self._stop_asking_aloud()
-        self._speaker.stop()
+        self._silence()
         state = self._state
         await self._show("speaking")
         try:
@@ -306,7 +334,8 @@ class App:
     async def listen(self) -> None:
         """Hear one request or answer now. Used by the microphone button and after spoken questions."""
         self._stop_asking_aloud()  # A question that was cut off here must not count as asked.
-        self._speaker.stop()  # Otherwise RT would hear itself.
+        self._silence()  # Otherwise RT would hear itself.
+        self._brain.get_ready()
         try:
             self._open_microphone()
             self._listener.listen_now()
@@ -338,7 +367,7 @@ class App:
         await self._show(self._state)
         # Only an answer to the user's voice. After a click the window shows it. The end is always said, so
         # the user knows that the microphone no longer hears everything. RT may still work on a request.
-        if language and self._settings.voice_replies and not (self._user_first() if on else self._hearing):
+        if language and self._settings.voice_replies and not (self._hearing or (on and self._requests)):
             await self._speak((TALK_ON if on else TALK_OFF)[language])
 
     # ---------- What the microphone reports ----------
@@ -349,8 +378,12 @@ class App:
         if self._pc.is_locked():
             self._stop_hearing()  # Nobody may control a locked PC by talking to it.
             return
-        self._stop_asking_aloud()
-        self._speaker.stop()
+        self._brain.get_ready()
+        if self._talking:
+            self._speaker.pause()  # It may be a cough or a "hm". Then RT goes on, see on_speech().
+        else:
+            self._stop_asking_aloud()
+            self._silence()
         await self._show(self._state)
         # RT may have misheard its name, so the user must see that it is listening. In an open conversation
         # they know, and the window must not jump in front of their work with every sentence. In a thread,
@@ -358,24 +391,38 @@ class App:
         if not self._talking:
             await asyncio.to_thread(self._pc.show_window)
 
-    async def on_speech(self, text: str, *others: str) -> None:
+    async def on_speech(self, text: str, *others: str, over_voice: bool = False) -> None:
         """Handle a spoken request or answer. Empty text means that nothing was heard.
 
         others are what the same sound would be in the other languages. RT's fixed answers are looked for in
         them too, because a word as short as "no" does not tell which language it is.
+
+        over_voice: the user began while RT was speaking. A yes to a permission does not count then, because
+        the user has not heard all of the question, and it could be RT's own voice.
         """
         if not self._hearing:
             return  # RT stopped listening while this was being worked out, so it is out of date.
         self._hearing = False
+        # The microphone may have missed the beginning of RT's voice. But if RT had to pause, it was speaking.
+        over_voice = over_voice or self._speaker.paused
         self._close_microphone_if_unneeded()
-        if self._pc.is_locked():
+        locked = self._pc.is_locked()
+        # After a question, "yes" is an answer and not a "hm".
+        asked = self._question or self._choice or self._words.rstrip().endswith("?")
+        listens = one_of(text, HM) and not asked
+        if over_voice and not locked and (listens or not text) and (self._speaker.resume() or not text):
+            await self._show(self._state)
+            return
+        if over_voice:
+            self._make_way()
+        if locked:
             await self._show(self._state)
         elif self._choice and text:
             await self._choose(text, *others)
         elif any(is_stop(each) for each in (text, *others)):
             await self.stop()
         elif self._question:
-            await self._on_spoken_answer(self._question, yes_or_no(text, *others), heard=bool(text))
+            await self._on_spoken_answer(self._question, (text, *others), over_voice)
         elif self._choice and not self._talking:
             await self.listen()  # The user is still thinking, so go on listening until the time is over.
         elif text:
@@ -393,6 +440,8 @@ class App:
         if on and not self._hearing:
             return
         self._hearing = False
+        if self._speaker.paused:
+            self._make_way()
         if self._pc.is_locked():
             await self._show(self._state)
             return
@@ -400,20 +449,38 @@ class App:
             self.gate.answer(self._question.id, False)  # Nobody listens for the answer any more.
         await self.talk(on, self._language)
 
-    async def _on_spoken_answer(self, question: Approval, answer: bool | None, heard: bool) -> None:
-        """Handle speech while a question is open. It can only answer, never start a new request."""
-        # A no always counts. A yes counts only for a question that RT has asked aloud.
-        if answer is False or (answer and self._yes_by_voice):
-            self.gate.answer(question.id, answer)
-            # The request continues, so the window must stop showing "Listening".
-            await self._show("acting")
-        elif self._yes_by_voice:
-            # In an open conversation people also talk to each other, so RT does not repeat itself then.
-            self._ask_aloud(ASK_AGAIN[self._language] if heard and not self._talking else "")
-        else:
+    async def _on_spoken_answer(self, question: Approval, texts: tuple[str, ...], over_voice: bool) -> None:
+        """Handle speech while a question is open. It can only answer, never start a new request.
+
+        RT asks a second time at most twice: "Really?" after a short yes, and once when it did not understand.
+        After that it only listens, so it never nags. The window still shows the question.
+        """
+        answer, nearly = yes_or_no(*texts, doing=doing(question)), nearly_yes(*texts)
+        asked = self._yes_by_voice and not over_voice  # A yes counts only for a question RT asked aloud.
+        if answer is False:
+            self.gate.answer(question.id, False, more_than_no(texts[0]))
+        elif asked and (answer or (nearly and self._nearly)):
+            self.gate.answer(question.id, True)
+        elif (answer or nearly) and not self._nearly and self._may_ask_aloud():
+            if question.reason == "after_untrusted_text" and not self._yes_by_voice and not self._repeated:
+                # The user has not heard that a page or file may have caused this. So RT asks all of it again.
+                self._repeated = True
+                self._ask_aloud(spoken_question(question, self._language))
+                return
+            self._nearly = True
+            self._ask_aloud(SURE[self._language])
+            return
+        elif not self._yes_by_voice:
             await self._show("asking")
             if self._may_ask_aloud():  # The question was cut off, so RT asks all of it once more.
                 self._ask_aloud(spoken_question(question, self._language))
+            return
+        else:
+            again = bool(texts[0]) and not self._unclear
+            self._unclear = self._unclear or again
+            self._ask_aloud(ASK_AGAIN[self._language] if again else "")
+            return
+        await self._show("acting")  # The request goes on, so the window must stop showing "Listening".
 
     # ---------- Several ways to go on ----------
 
@@ -478,9 +545,10 @@ class App:
         An open conversation stays open. Only "RT off" or a click on it ends that.
         """
         self._pc.cancel_power()  # First of all, so a shutdown that is counting down cannot win the race.
-        self._stop_hearing()  # Early, so nothing said before Stop can start a request after it.
         self._to_say.clear()  # The reminders stay in the window.
-        self._speaker.stop()
+        self._saying = None
+        self._silence()
+        self._stop_hearing()  # Early, so nothing said before Stop can start a request after it.
         requests = list(self._requests)
         # Also what the user started by hand and what still waits behind it.
         running = [task for task in (*requests, *self._by_hand) if not task.done()]
@@ -506,22 +574,23 @@ class App:
         for the old request to finish tidying up.
         """
         if not (self._talking and by_voice):
-            self._speaker.stop()
+            self._silence()
             for request in self._requests:
                 request.cancel()
         elif len(self._requests) >= MAX_WAITING:
             return
-        request = asyncio.create_task(self._work_on(text, by_voice, overheard=self._talking and by_voice))
+        overheard, now = self._talking and by_voice, self._notebook.now()
+        request = asyncio.create_task(self._work_on(text, by_voice, overheard, now))
         self._requests.append(request)
         request.add_done_callback(self._requests.remove)
 
-    async def _work_on(self, text: str, by_voice: bool, overheard: bool) -> None:
+    async def _work_on(self, text: str, by_voice: bool, overheard: bool, at: datetime) -> None:
         """Show the request, get the reply, and speak it."""
         async with self._working:
             self._by_voice, self._language, self._warned = by_voice, language_of(text), False
             try:
                 await self._hub.emit(Message(role="user", text=text))
-                reply = await self._brain.handle(text, overheard)
+                reply = await self._brain.handle(text, overheard, at)
                 # While the user is speaking, RT only shows its reply. It would hear itself otherwise.
                 if reply and self._settings.voice_replies and not self._hearing:
                     await self._show("speaking")
@@ -536,7 +605,13 @@ class App:
                 await self._show("idle")
 
     async def _speak(self, text: str, voice: VoiceName | None = None) -> bool:
-        """Speak, and return True if that worked. The words are always shown in the window anyway."""
+        """Speak as soon as RT's voice is free. Returns True if that worked."""
+        async with self._one_voice:
+            return await self._say(text, voice)
+
+    async def _say(self, text: str, voice: VoiceName | None = None) -> bool:
+        """Speak now, for those who hold RT's voice. The words are always shown in the window anyway."""
+        self._words = text
         try:
             await self._speaker.say(text, voice)
             return True
@@ -574,12 +649,23 @@ class App:
 
         self._asking_aloud = asyncio.create_task(ask())
 
+    def _silence(self) -> None:
+        """Cut off RT's voice."""
+        self._cuts += 1
+        self._speaker.stop()
+
+    def _make_way(self) -> None:
+        """Drop what RT was saying, because the user spoke over it."""
+        self._saying = None  # The user is there and has heard that a reminder rang.
+        self._stop_asking_aloud()
+        self._silence()
+
     def _stop_asking_aloud(self) -> None:
         """Cut off a spoken question, because it was answered or interrupted."""
         if self._asking_aloud:
             self._asking_aloud.cancel()
             self._asking_aloud = None
-            self._speaker.stop()
+            self._silence()
 
     # ---------- Reminders ----------
 
@@ -594,7 +680,8 @@ class App:
                 if rang := self._notebook.ring():
                     await self._ring(rang)
                 if self._saying and self._pc.is_locked():
-                    self._speaker.stop()  # The PC was locked in the middle of it. It is private now.
+                    self._saying = None
+                    self._silence()  # The PC was locked in the middle of it. It is private now.
             except Exception as error:  # One problem must not silence every later reminder.
                 await self._hub.emit(Error(text=f"A reminder could not ring ({type(error).__name__})."))
                 await asyncio.sleep(AFTER_PROBLEM)
@@ -610,50 +697,64 @@ class App:
         # click that is meant for the app in which the user went on working.
         if not self._question:
             await asyncio.to_thread(self._pc.show_window)
-        if not self._hearing:  # The microphone would hear it.
+        # The microphone would hear it. But while a question is open, RT can listen for minutes.
+        if not self._hearing or self._question or self._choice:
             self._pc.chime()
         if self._settings.voice_replies:
             self._to_say = [*self._to_say, *reminders][:MAX_TO_SAY]
             if not self._reminding or self._reminding.done():
                 self._reminding = asyncio.create_task(self._say_reminders())
 
-    def _user_first(self) -> bool:
-        """Say whether the user speaks or waits for a request. Reminders are only said after that."""
-        return self._hearing or bool(self._requests)
-
     async def _say_reminders(self) -> None:
-        """Say what rang, one by one. A new request makes RT silent and is worked on before the rest."""
+        """Say what rang, one by one, as soon as it is not the user's turn to speak.
+
+        This does not wait for a request to end. That can take minutes, for example while RT lets the user
+        choose, and a timer that speaks up late is useless. RT has one voice, so a reply waits until this is
+        said. Only during a permission RT waits, for a minute at most: there a "yes" must have one meaning.
+        """
         while self._to_say:
-            if self._user_first():
+            if self._users_turn() or self._asking_aloud:
                 await asyncio.sleep(0.2)
                 continue
-            reminder = self._to_say[0]
-            async with self._working:  # A request that arrives now begins when RT is silent.
-                await self._show("speaking")
-                # Checked only now, because Stop or the user's voice can arrive while the window is told.
-                if self._to_say[:1] == [reminder] and not self._user_first():
-                    self._to_say.pop(0)
-                    await self._say_reminder(reminder)
-                await self._show("idle")
+            before = self._state
+            await self._show("speaking")
+            # Taken only now, because Stop or the user's voice can arrive while the window is told.
+            if self._to_say and not self._users_turn():
+                await self._say_reminder(self._to_say.pop(0))
+            if self._state == "speaking":
+                await self._show("idle" if before == "speaking" else before)
+
+    def _users_turn(self) -> bool:
+        """Say whether RT must be silent, because the user speaks or has to. A choice gives them minutes."""
+        return self._hearing and not self._choice
 
     async def _say_reminder(self, reminder: Reminder) -> None:
-        """Say one reminder, unless the user has put it away."""
-        if not any(each.id == reminder.id and each.rang for each in self._notebook.reminders):
-            return
-        language = language_of(reminder.text)
-        if self._pc.is_locked():
-            self._to_say.clear()  # They would all sound the same.
-            await self._speak(REMIND_LOCKED[language])
-            return
-        words = REMIND_LATE if datetime.now() - reminder.at > LATE else REMIND
-        self._saying = reminder.id
-        await self._speak(words[language].format(reminder.text))
-        self._saying = None
+        """Say one reminder, unless the user has put it away. Once more if something cut it off."""
+        for _ in range(SAY_REMINDER):
+            # If RT is just saying something else, an interruption cuts off that, and not the reminder.
+            async with self._one_voice:
+                if not any(each.id == reminder.id and each.rang for each in self._notebook.reminders):
+                    return
+                language = language_of(reminder.text)
+                if self._pc.is_locked():
+                    self._to_say.clear()  # They would all sound the same.
+                    await self._say(REMIND_LOCKED[language])
+                    return
+                words = REMIND_LATE if datetime.now() - reminder.at > LATE else REMIND
+                self._saying, cuts = reminder.id, self._cuts
+                await self._say(words[language].format(reminder.text))
+                heard = self._saying is None or self._cuts == cuts  # Stopped by the user, or said to the end.
+                self._saying = None
+            if heard:
+                break
+            while self._users_turn():  # noqa: ASYNC110 - it is set in many places.
+                await asyncio.sleep(0.2)
 
     def _stop_saying(self, reminder_id: str) -> None:
         """Go silent when the user puts away the reminder that RT is saying."""
         if self._saying == reminder_id:
-            self._speaker.stop()
+            self._saying = None
+            self._silence()
 
     # ---------- The microphone ----------
 
@@ -661,6 +762,7 @@ class App:
         """Close the microphone and drop a half-heard command."""
         self._listener.stop()
         self._microphone_open = self._hearing = False
+        self._speaker.resume()  # RT may have paused for the user. Nobody will report now what they said.
 
     def restart_microphone(self) -> None:
         """Use new listening settings. The microphone stays closed if RT need not wait for anything."""

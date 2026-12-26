@@ -5,7 +5,7 @@ import asyncio
 import pytest
 
 from rt.events import Action, Approval, ApprovalClosed
-from rt.safety import SafetyGate, Turn, yes_or_no
+from rt.safety import SafetyGate, Turn, _same_task
 from rt.tools import registry
 from rt.tools.registry import Risk, tool
 
@@ -152,6 +152,14 @@ def test_no_and_silence_both_block(ran):
     assert isinstance(events[-1], Action) and events[-1].status == "denied"
     # Both mean no, but the user should hear the true reason.
     assert "The user said no." in refused[0].text and "Nobody answered in time." in silent[0].text
+    assert refused[0].over and silent[0].over  # The AI may not go on asking.
+
+
+def test_a_no_can_say_what_to_do_instead(ran):
+    """ "No, take the other one" is not the end. The AI reads it and goes on."""
+    other = "no, take the other one"
+    results, _ = use_gate([("delete", {"path": "a"})], lambda gate, q: gate.answer(q.id, False, other))
+    assert not results[0].ok and not results[0].over and other in results[0].text and ran == []
 
 
 def test_forged_late_and_repeated_answers_are_ignored(ran):
@@ -245,48 +253,6 @@ def test_bad_requests_never_run(ran, name, args):
     assert not results[0].ok and ran == [] and events == []
 
 
-CLEAR = ["Yes, do it!", "Go ahead.", "Yes, please do it.", "Allow it"]
-CLEAR += ["हाँ, कर दो।", "कर दो", "હા, કરી દો.", "કરી દો"]
-# As speech to text writes them: without a space, with another sign for the nasal sound or without a dot, and
-# English words in Indian letters.
-CLEAR += ["yesdo it", "हां कर दो", "इजाजत है", "હાં કરી દો", "યસ ડુ ઇટ", "यस डू इट", "પરમિશન છે"]
-
-
-@pytest.mark.parametrize("text", CLEAR)
-def test_clear_yes(text):
-    """A yes phrase is understood in all three languages, with punctuation."""
-    assert yes_or_no(text) is True
-
-
-@pytest.mark.parametrize("text", ["No.", "Don’t", "नहीं!", "मत करो", "ના", "રહેવા દો", "नो", "નો"])
-def test_clear_no(text):
-    """No is understood in all three languages."""
-    assert yes_or_no(text) is False
-
-
-# Single words are here on purpose: they are common in laughter and small talk, and "हाँ?" asks back.
-UNCLEAR = ["", "yes", "yeah", "Okay", "Ha!", "हाँ", "हाँ?", "जी", "હા", "yes, do it?", "हाँ, कर दो?"]
-UNCLEAR += [
-    "allow",
-    "on",
-    "यस",
-    "yesterday",
-    "yes but wait",
-    "not ok",
-    "हाँ लेकिन रुको",
-    "હા પણ પછી",
-    "delete it",
-    "yes do it or say no",
-    "yes please",  # Also the usual answer to "do you want tea?"
-]
-
-
-@pytest.mark.parametrize("text", UNCLEAR)
-def test_unclear_words_are_not_an_answer(text):
-    """Anything except a clear yes or no is ignored."""
-    assert yes_or_no(text) is None
-
-
 def test_silence_for_a_minute_means_no():
     """RT needs some seconds to ask aloud, and may have to ask twice."""
 
@@ -308,25 +274,6 @@ def test_a_tv_cannot_make_rt_remember_something(ran):
     assert [result.ok for result in results] == [False, True]
     assert [e.reason for e in events if isinstance(e, Approval)] == ["overheard"]
     assert use_gate(calls[:1])[0][0].ok  # After the wake word, or typed.
-
-
-@pytest.mark.parametrize(
-    ("texts", "answer"),
-    [
-        (("यस डू इट", "Yes, do it"), True),
-        (("हा करी दो", "હા કરી દો"), True),
-        (("Do it?", "डू इट"), None),  # Hindi and Gujarati come without the question mark.
-        (("डू इट", "Do it?"), None),
-        (("I told him to do it", "कर दो"), None),  # Somebody said more than that.
-        (("", "कर दो"), True),
-        (("", ""), None),
-        (("कर दो", "nah"), False),
-        (("कर दो", "no?"), False),
-    ],
-)
-def test_a_yes_in_several_ways(texts, answer):
-    """RT writes one sound in up to three languages. A no counts in any of them, and a yes needs more."""
-    assert yes_or_no(*texts) is answer
 
 
 def test_dangerous_action_after_outside_text_shows_the_stronger_warning(ran):
@@ -363,3 +310,194 @@ def test_quiet_only_hides_the_card_of_a_harmless_action(ran):
 
     _, events = use_gate([("broken", {})], quiet=True)
     assert [(each.status, each.result) for each in events] == [("failed", "OSError: no speakers")]
+
+
+@pytest.fixture
+def clicked(monkeypatch):
+    """Provide the real names of the actions in a window, with a pretend window."""
+    monkeypatch.setattr(registry, "TOOLS", {})
+    monkeypatch.setattr("rt.safety.TOOLS", registry.TOOLS)
+    done = []
+
+    class Spot:
+        """What was found."""
+
+        def __init__(self, site, control):
+            """Remember it."""
+            self.shown = {"app": "msedge", "window": f"{control} page", "website": site, "control": control}
+
+    def aim(site, control, **_):
+        """Find it."""
+        return Spot(site, control)
+
+    def action(name):
+        """Register one of the actions."""
+
+        def act(site: str, control: str, target: Spot):
+            """Do something in a window."""
+            done.append(f"{name} {control}")
+
+        act.__name__ = name
+        tool(Risk.RISKY, untrusted_output=True, aim=aim)(act)
+
+    for name in ("click", "type_text", "type_and_enter"):
+        action(name)
+
+    @tool(Risk.SAFE, untrusted_output=True)
+    def read_screen(title: str = "", app: str = "msedge"):
+        """Read a window, in the form of the real action."""
+        return f"Window: {title} [{app}]\nsome text"
+
+    @tool(Risk.SAFE, untrusted_output=True)
+    def read_document(path: str):
+        """Read a file."""
+        return "private"
+
+    @tool(Risk.SAFE, untrusted_output=True)
+    def list_windows():
+        """List the open windows."""
+        return "Mail\nShop"
+
+    return done
+
+
+SHOP = "shop.example"
+
+
+def steps(*names, site=SHOP):
+    """Write some steps on one website."""
+    return [(name, {"site": site, "control": control}) for name, control in names]
+
+
+def yes(gate, question):
+    """Allow everything that RT asks."""
+    gate.answer(question.id, True)
+
+
+def asked(events):
+    """List what RT asked about, and whether the yes covers more."""
+    return [(e.args["control"], e.whole_task) for e in events if isinstance(e, Approval)]
+
+
+def test_one_yes_covers_the_harmless_steps_on_one_website(clicked):
+    """The user allows a task once, and not each click. The titles of the pages change meanwhile."""
+    form = steps(
+        ("click", "Address"), ("type_text", "Street"), ("click", "Next"), ("type_and_enter", "Search")
+    )
+    _, events = use_gate(form, yes)
+    assert len(clicked) == 4 and asked(events) == [("Address", True)]
+
+
+@pytest.mark.parametrize(
+    ("name", "control"),
+    [
+        ("click", "Send"),
+        ("click", "Pay now"),
+        ("click", "Yes, delete"),
+        ("click", "મોકલો"),
+        ("click", "भेजें"),
+        ("click", "ख़रीदें"),
+        ("click", "Удалить"),  # RT cannot judge other alphabets.
+        ("click", "button"),  # It has no name.
+        ("click", "🗑"),
+        ("type_and_enter", "Message Raj"),  # Enter sends it.
+        ("type_and_enter", "Message Research group"),
+        ("type_and_enter", "Pathfinder chat"),
+        ("type_and_enter", "Your answer"),
+        ("type_and_enter", "Search the group and write"),
+        ("click", "Check out"),
+        ("click", "Move to trash"),
+        ("click", "Resend"),
+        ("click", "Cancel subscription"),
+        ("click", "GPay"),
+        ("click", "ट्रांसफ़र करें"),
+        ("click", "ओके"),
+        ("click", "ચેકઆઉટ"),
+        ("click", "ભૂંસી નાખો"),
+        ("click", "পাঠান"),  # Bengali for "send".
+        ("click", "ਮਿਟਾਓ"),  # Punjabi for "delete".
+    ],
+)
+def test_a_grave_step_always_needs_its_own_yes(clicked, name, control):
+    """Also after a yes for the website, and a yes to it covers nothing else."""
+    _, events = use_gate(steps(("click", "Address"), (name, control), (name, control)), yes)
+    assert asked(events) == [("Address", True), (control, False), (control, False)]
+    _, events = use_gate(steps((name, control), ("click", "Address")), yes)
+    assert asked(events) == [(control, False), ("Address", True)]
+
+
+@pytest.mark.parametrize("name", ["Search", "Search YouTube", "Type here to search", "खोजें", "ગુજરાતીમાં શોધો"])
+def test_enter_in_the_search_of_a_website_is_harmless(clicked, name):
+    """It only shows other results."""
+    _, events = use_gate(steps(("click", "Videos"), ("type_and_enter", name)), yes)
+    assert asked(events) == [("Videos", True)]
+
+
+def test_the_browsers_own_bars_are_not_part_of_a_task():
+    """The address bar opens anything, and the title of the window comes from the page."""
+    facts = {"app": "chrome", "window": "Shop", "control": "Address and search bar"}
+    assert not any(_same_task(name, facts) for name in ("click", "type_text", "type_and_enter"))
+    # Enter in the search of Windows starts an app. A click in another program is fine.
+    facts = {"app": "searchhost", "window": "Search", "control": "Search"}
+    assert _same_task("click", facts) and not _same_task("type_and_enter", facts)
+
+
+FILE = ("read_document", {"path": "diary.txt"})
+MAIL = ("read_screen", {"title": "Inbox (3)"})
+
+
+def screen(title):
+    """Read the window with this title."""
+    return "read_screen", {"title": f"{title} page"}
+
+
+@pytest.mark.parametrize(
+    ("calls", "questions"),
+    [
+        # The page itself, and the titles of the windows, may be read as often as needed.
+        ([screen("Next"), *steps(("click", "Next")), ("list_windows", {}), *steps(("type_text", "Name"))], 1),
+        # Numbers in a title change by themselves, as in "(3) Inbox".
+        ([screen("Part 1"), *steps(("click", "Part 2"), ("type_text", "Part 3"))], 1),
+        # A page could make the AI write a file or a mail into it. Nobody has agreed to that with "Next".
+        ([*steps(("click", "Next")), FILE, *steps(("type_text", "Name"))], 2),
+        ([FILE, *steps(("click", "Next"), ("type_text", "Name"))], 2),
+        ([*steps(("click", "Next")), MAIL, *steps(("type_text", "Name"))], 2),
+        ([*steps(("click", "Next")), FILE, *steps(("type_and_enter", "Search"))], 2),
+        # Clicking tells the page nothing.
+        ([*steps(("click", "Next")), FILE, *steps(("click", "More"))], 1),
+        # After a yes to typing, the user knows what was read, as in "fill in this form from my file".
+        ([FILE, *steps(("type_text", "Name"), ("type_text", "Street"))], 1),
+        ([FILE, *steps(("type_text", "Name")), MAIL, *steps(("type_text", "Street"))], 2),
+        # Another website in the same browser is another place.
+        ([*steps(("click", "Mail"), site="mail.example"), screen("Mail"), *steps(("click", "Next")),
+          *steps(("type_text", "Name"))], 3),
+    ],
+)  # fmt: skip
+def test_typing_asks_again_after_something_private_was_read(clicked, calls, questions):
+    """What is typed into a page is known to that website at once."""
+    _, events = use_gate(calls, yes)
+    assert len(asked(events)) == questions
+
+
+def test_a_yes_does_not_cover_another_website_or_task(clicked):
+    """A page can lead anywhere. And tomorrow the user may not want it."""
+    both = steps(("click", "Next")) + steps(("click", "Next"), site="other.example")
+    _, events = use_gate(both, yes)
+    assert len(asked(events)) == 2
+    _, events = use_gate(both[:1], yes)
+    assert len(asked(events)) == 1
+
+
+def test_a_no_covers_nothing(clicked):
+    """After "no, but..." the next step asks again."""
+    _, events = use_gate(
+        steps(("click", "Next"), ("click", "Next")), lambda gate, q: gate.answer(q.id, False, "no, wait")
+    )
+    assert len(asked(events)) == 2 and clicked == []
+
+
+@pytest.mark.parametrize("name", ["run_command", "look_at_window", "close_app", "close_tab", "delete_file"])
+def test_one_yes_for_a_task_never_covers_other_actions(name):
+    """Even if such an action once shows the same facts in its question."""
+    facts = {"app": "msedge", "window": "Shop", "website": "shop.example", "control": "Next page"}
+    assert _same_task("click", facts) and not _same_task(name, facts)

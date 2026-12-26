@@ -5,10 +5,11 @@
  * that rang are not in the list, because they are shown above it, see Ringing.tsx.
  */
 import { useId, useRef, useState } from 'react'
-import type { ClientMessage, NotebookShown, Routine } from '../events'
+import type { ClientMessage, NotebookShown, Reminder, Routine } from '../events'
 import { LANG, scriptOf } from '../text'
-import { repeatOf, useNow, whenOf } from '../time'
+import { isSoon, repeatOf, useNow, whenOf } from '../time'
 import { BUTTON, CARD } from './controls'
+import { Digits, Ring } from './Countdown'
 import { Routines } from './Routines'
 import { Screen, type ScreenFrame } from './Screen'
 import { useStill } from './useStill'
@@ -52,7 +53,7 @@ export function NotebookScreen({ notebook, routines, connected, demo, frame, sen
           example="કાલે સવારે આઠ વાગ્યે દવા લેવાનું યાદ કરાવજે"
           entries={notebook.reminders
             .filter((each) => !each.rang)
-            .map((each) => ({ ...each, when: whenOf(each.at, now), repeat: repeatOf(each) }))}
+            .map((each) => ({ ...each, when: whenOf(each.at, now), repeat: repeatOf(each), timer: isSoon(each, now) ? each : undefined }))}
           guard={guard}
           onDelete={(id) => send({ type: 'remove_reminder', id })}
         />
@@ -81,7 +82,7 @@ interface PartProps {
   title: string
   about: string
   example: string // What the user can say to get the first entry.
-  entries: { id: string; text: string; when?: string; repeat?: string }[]
+  entries: { id: string; text: string; when?: string; repeat?: string; timer?: Reminder | undefined }[]
   guard: Guard
   onDelete: (id: string) => void
 }
@@ -102,8 +103,9 @@ function Part({ title, about, example, entries, guard, onDelete }: PartProps) {
         </p>
       )}
       <ul className="mt-3">
-        {entries.map(({ id: entry, text, when, repeat }) => (
+        {entries.map(({ id: entry, text, when, repeat, timer }) => (
           <li key={entry} className="flex items-start gap-4 border-t border-seam py-3 compact:gap-2">
+            {timer && <Ring reminder={timer} />}
             <div className="min-w-0 flex-1">
               {when && (
                 <p id={`${id}-${entry}-when`} className="flex flex-wrap gap-x-3 text-sm text-quiet">
@@ -115,6 +117,11 @@ function Part({ title, about, example, entries, guard, onDelete }: PartProps) {
                 {text}
               </p>
             </div>
+            {timer && (
+              <span className="mt-1.5">
+                <Digits reminder={timer} />
+              </span>
+            )}
             <button
               type="button"
               // With the time, so it is heard that a repeating reminder ends for good.

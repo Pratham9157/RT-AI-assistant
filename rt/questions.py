@@ -30,6 +30,11 @@ WANTS = {
         "hi": "{folder} की files को अलग-अलग folders में लगाना है।",
         "gu": "{folder} ની files ને અલગ અલગ folders માં ગોઠવવાની છે.",
     },
+    "close_tab": {
+        "en": "I want to close this tab: {window}.",
+        "hi": "यह tab बंद करना है: {window}।",
+        "gu": "આ tab બંધ કરવાનું છે: {window}.",
+    },
     "close_app": {
         "en": "I want to close {name}: {windows}.",
         "hi": "{name} को बंद करना है: {windows}।",
@@ -89,16 +94,39 @@ READ_OUTSIDE_TEXT = {
     "hi": "ध्यान दें, अभी बाहर का text पढ़ा गया है, शायद यह उसी की वजह से है।",
     "gu": "ધ્યાન રાખજો, હમણાં બહારનું text વંચાયું છે, કદાચ આ એના કારણે છે.",
 }
-# "No" comes last, so if the microphone picks up the end of RT's own question, the worst it can hear is a no.
-ASK = {
-    "en": "Should I do this? Say yes, do it, or say no.",
-    "hi": "क्या मैं यह करूँ? हाँ, कर दो या नहीं बोलिए।",
-    "gu": "શું હું આ કરું? હા, કરી દો અથવા ના બોલો.",
+# Short, and without the words that count as a yes, so RT can never answer its own question.
+ASK = {"en": "Shall I?", "hi": "कर दूँ?", "gu": "કરી દઉં?"}
+# When a yes also covers the next steps in the same website or window.
+ASK_WHOLE_TASK = {
+    "en": "Shall I do that, and go on there until it is done?",
+    "hi": "कर दूँ, और वहाँ का बाकी काम भी?",
+    "gu": "કરી દઉં, અને ત્યાંનું બાકીનું કામ પણ?",
 }
+# After a single "yes", which is common in small talk, or a yes in the middle of the question. Not "Sure?",
+# because that is also an answer. RT could take its own echo for the second yes.
+SURE = {"en": "Really?", "hi": "पक्का?", "gu": "પાક્કું?"}
+# People also agree with the words of the action, as in "yes, close it". Only those of the action that RT asks
+# about count, because "yes, close it" must not delete anything.
+_DOING = {
+    "shut_down": "shut down turn off शट डाउन शटडाउन बंद શટ ડાઉન શટડાઉન બંધ",
+    "restart": "restart रीस्टार्ट રીસ્ટાર્ટ",
+    "sleep": "sleep स्लीप સ્લીપ",
+    "delete_file": "delete remove डिलीट हटा मिटा ડિલીટ હટાવી કાઢી",
+    "organise_folder": "sort organise organize tidy लगा ગોઠવી",
+    "close_tab": "close बंद બંધ",
+    "close_app": "close बंद બંધ",
+    "run_command": "run चला ચલાવી",
+    "click": "click press क्लिक दबा ક્લિક દબાવી",
+    "type_text": "type write टाइप लिख ટાઇપ લખી",
+    "type_and_enter": "type write search टाइप लिख सर्च ટાઇપ લખી સર્ચ",
+    "look_at_window": "look see देख જોઈ",
+    "remember": "remember save याद रख યાદ રાખ રાખી",
+}
+# Once, when RT did not understand the answer.
 ASK_AGAIN = {
-    "en": "Please say yes, do it, or say no.",
-    "hi": "हाँ, कर दो या नहीं बोलिए।",
-    "gu": "હા, કરી દો અથવા ના બોલો.",
+    "en": "Sorry, was that a yes? Say: yes, do it. Or say no.",
+    "hi": "समझ नहीं आया। हाँ, कर दो या नहीं बोलिए।",
+    "gu": "સમજાયું નહીં. હા, કરી દો અથવા ના બોલો.",
 }
 
 
@@ -177,6 +205,11 @@ def _details(args: dict[str, Any], language: str) -> dict[str, tuple[str, bool]]
     return said
 
 
+def doing(question: Approval) -> str:
+    """List the words with which people name this action when they agree, as in "yes, close it"."""
+    return _DOING.get(str(question.args.get("action")) if question.tool == "power" else question.tool, "")
+
+
 def spoken_question(question: Approval, language: str) -> str:
     """Write everything RT says before it waits for a yes or a no."""
     details = _details(question.args, language)
@@ -196,5 +229,6 @@ def spoken_question(question: Approval, language: str) -> str:
         name = question.tool.replace("_", " ")
         wants = ANYTHING[language].format(f"{name}: {', '.join(values)}" if values else name)
     warning = READ_OUTSIDE_TEXT[language] if question.reason == "after_untrusted_text" else ""
-    parts = [wants, warning, "" if complete else MORE_ON_SCREEN[language], ASK[language]]
+    ask = ASK_WHOLE_TASK if question.whole_task else ASK
+    parts = [wants, warning, "" if complete else MORE_ON_SCREEN[language], ask[language]]
     return " ".join(filter(None, parts))

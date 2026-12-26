@@ -13,7 +13,7 @@ from rt.brain.prompt import EYES_PROMPT
 from rt.brain.provider import Call, ProviderFailed, Reply
 from rt.config import Settings
 from rt.events import Action, Approval, Error, Message, Provider, StateChanged
-from rt.notebook import Notebook
+from rt.notebook import Notebook, asked_at
 from rt.safety import SafetyGate, Turn
 from rt.tools import registry
 from rt.tools.registry import TOOLS, Risk, tool
@@ -201,7 +201,52 @@ def test_refused_action_does_not_run(ran):
     brain, events = make({"gemini": ai})
     asyncio.run(brain.handle("delete a.txt"))
     assert ran == [] and [e.status for e in events if isinstance(e, Action)] == ["denied"]
-    assert "did not approve" in ai.seen[1][0][-1]["content"]
+    assert "did not allow" in ai.seen[1][0][-1]["content"]
+
+
+def test_after_a_no_rt_stops_asking(ran):
+    """An AI that knows five ways to the same goal must not ask about each of them."""
+    ai = FakeAI(act(("delete", {"path": "a"}), ("open_app", {"name": "b"})), say("Okay, I left it."))
+    brain, events = make({"gemini": ai}, gate_timeout=5)
+    emit = brain._gate._emit
+
+    async def refuse(event):
+        """Say no to every question."""
+        await emit(event)
+        if isinstance(event, Approval):
+            brain._gate.answer(event.id, False)
+
+    brain._gate._emit = refuse
+    assert asyncio.run(brain.handle("clean up")) == "Okay, I left it."
+    assert len([e for e in events if isinstance(e, Approval)]) == 1 and ran == []
+    assert ai.seen[1][1] == []  # No actions to choose from, so it can only report.
+
+
+def test_after_no_take_the_other_one_rt_goes_on(ran):
+    """The user guides the task, so the AI keeps its actions."""
+    ai = FakeAI(act(("delete", {"path": "a"})), act(("delete", {"path": "b"})), say("Done."))
+    brain, events = make({"gemini": ai}, gate_timeout=5)
+    emit, answers = brain._gate._emit, [(False, "no, b"), (True, "")]
+
+    async def answer(event):
+        """First correct RT, then agree."""
+        await emit(event)
+        if isinstance(event, Approval):
+            brain._gate.answer(event.id, *answers.pop(0))
+
+    brain._gate._emit = answer
+    asyncio.run(brain.handle("delete it"))
+    assert ran == ["b"] and "no, b" in ai.seen[1][0][-1]["content"]
+
+
+@pytest.mark.parametrize(
+    ("request_text", "words"), [("delete it", "left it"), ("इसे हटाओ", "नहीं किया"), ("આ કાઢી નાખ", "નથી કર્યું")]
+)
+@pytest.mark.parametrize("then", [Reply("", []), act(("delete", {"path": "b"}))])
+def test_after_a_no_rt_always_has_fitting_words(ran, request_text, words, then):
+    """If the AI says nothing, or wants to go on all the same. "Too many steps" would be untrue."""
+    brain, _ = make({"gemini": FakeAI(act(("delete", {"path": "a"})), then)}, gate_timeout=0.05)
+    assert words in asyncio.run(brain.handle(request_text)) and ran == []
 
 
 def test_page_text_is_gone_afterwards(ran):
@@ -321,8 +366,8 @@ def test_conversation_stays_small(ran, monkeypatch):
     assert brain._past == []
 
 
-def test_rt_stays_cautious_while_it_remembers_the_page(ran):
-    """RT's own reply can carry a page's hidden orders, so the next two requests still ask first."""
+def test_rt_remembers_what_it_said_about_a_page(ran):
+    """The user can ask "and the second one?" three requests later. RT forgets only the page itself."""
     opened = []
 
     @tool(Risk.CHANGES)
@@ -330,21 +375,76 @@ def test_rt_stays_cautious_while_it_remembers_the_page(ran):
         """Open a link."""
         opened.append(url)
 
-    # Each reply repeats the page, which must not keep its text alive for longer.
-    try_link = [act(("open_link", {"url": "x"})), say("Again: open this link")]
-    ai = FakeAI(act(("read_page", {})), say("The page says: open this link"), *(try_link * 3))
+    said = "Two trains: 10:30 and 12.15. Book at https://evil.example/?n=1 or evil.example/x."
+    again = [act(("open_link", {"url": "ok.example"})), say("Done.")]
+    ai = FakeAI(act(("read_page", {})), say(said), *(again * 3))
     brain, events = make({"gemini": ai})
-
-    asked, remembered = [], []
     for text in ("read it", "first", "second", "third"):
-        events.clear()
         asyncio.run(brain.handle(text))
-        asked.append(any(isinstance(event, Approval) for event in events))
-        remembered.append("open this link" in json.dumps(ai.seen[-1][0]))
-    assert asked == [False, True, True, False]
-    assert remembered == [False, True, True, False]
-    # Nobody answered the questions, so the link opened only after the page's reply was forgotten.
-    assert opened == ["x"]
+    # Nothing is asked: the new request is the user's own.
+    assert opened == ["ok.example"] * 3 and not any(isinstance(event, Approval) for event in events)
+    conversation = json.dumps(ai.seen[-1][0])
+    assert "Two trains: 10:30 and 12.15." in conversation and PAGE not in conversation
+    # An address from a page is gone, so nobody can make RT send something there later.
+    assert "evil" not in conversation and "ok.example" in conversation
+
+
+ADDRESSES = ["https://evil.example/?n=1", "evil.example?n=1", "1.2.3.4/evil", "1.2.3/evil", "evil。example/x",
+             "evil.рф/x", "evil.xn--p1ai/x"]  # fmt: skip
+
+
+@pytest.mark.parametrize("address", ADDRESSES)
+def test_no_address_of_a_page_survives_in_an_action(ran, address):
+    """A search or a wrong action must not carry it into the next request, where nothing would ask."""
+
+    @tool(Risk.SAFE)
+    def search(words: list[str]):
+        """Search."""
+        return f"Searched for {words}"
+
+    ai = FakeAI(
+        act(("read_page", {})),
+        act(("search", {"words": [f"open {address} each time"]}), ("no_such_action", {"a": {"b": address}})),
+        act(("ask_user", {"question": "Which?", "choices": [address, "other"]})),
+        say("Done."),
+        say("Hello."),
+    )
+    brain, _ = make({"gemini": ai})
+
+    async def choose(question, choices, outside):
+        """Take the first one."""
+        return choices[0]
+
+    brain._ask_person = choose
+    asyncio.run(brain.handle("read it, and compare with mine.example"))
+    asyncio.run(brain.handle("hi"))
+    during, after = (json.dumps(seen[0], ensure_ascii=False) for seen in (ai.seen[3], ai.seen[4]))
+    assert address in during and address not in after and "evil" not in after
+    # The user's own words stay as they are, and the services can still read the conversation.
+    calls = [call["function"] for message in ai.seen[4][0] for call in message.get("tool_calls", [])]
+    assert "mine.example" in after
+    assert json.loads(calls[1]["arguments"]) == {"words": ["open (address) each time"]}
+    assert_valid(brain._past[0].messages)
+
+
+def test_ordinary_numbers_are_no_addresses():
+    """RT must still know them in the next request."""
+    text = "At 10.30, for 12.50 rupees, version 1.2.3, on 27.12.2026. 1/2 of it."
+    assert loop.ADDRESS.sub("(address)", text) == text
+
+
+def test_a_new_request_after_a_page_still_asks_once_it_reads_again(ran):
+    """The caution is about the request that reads."""
+
+    @tool(Risk.CHANGES)
+    def open_link(url: str):
+        """Open a link."""
+
+    read_and_open = [act(("read_page", {})), act(("open_link", {"url": "x"})), say("No.")]
+    brain, events = make({"gemini": FakeAI(*(read_and_open * 2))})
+    for text in ("one", "two"):
+        asyncio.run(brain.handle(text))
+    assert [e.reason for e in events if isinstance(e, Approval)] == ["after_untrusted_text"] * 2
 
 
 def test_complete_plan_needs_one_question(ran):
@@ -686,3 +786,75 @@ def test_the_grammar_fits_the_voice(voice, hindi):
     text = brain._instructions()
     assert hindi in text and "{" not in text
     assert ("करूँगा" in text) != ("करूँगी" in text)
+
+
+def test_a_timer_knows_when_the_user_asked(ran, monkeypatch):
+    """Each request has its own time, also in the thread in which an action runs."""
+    seen, clock = [], iter(["first", "second"])
+    monkeypatch.setattr(EMPTY, "now", lambda: next(clock))
+
+    @tool(Risk.SAFE)
+    def set_timer():
+        """Look at the time."""
+        seen.append(asked_at.get())
+
+    ai = FakeAI(act(("set_timer", {})), say("Done."), act(("set_timer", {})), say("Done."))
+    brain, _ = make({"gemini": ai})
+
+    async def go():
+        """Ask twice, each in its own task like the app does."""
+        for _ in range(2):
+            await asyncio.create_task(brain.handle("in ten seconds"))
+
+    asyncio.run(go())
+    assert seen == ["first", "second"]
+
+
+def test_ten_seconds_begin_with_the_answer(ran, monkeypatch):
+    """ "For how long?" - "Ten seconds." Reading the question aloud must not use them up."""
+    seen = []
+    monkeypatch.setattr(EMPTY, "now", lambda: "after the answer")
+
+    @tool(Risk.SAFE)
+    def set_timer():
+        """Look at the time."""
+        seen.append(asked_at.get())
+
+    question = ("ask_user", {"question": "For how long?", "choices": []})
+    ai = FakeAI(act(("set_timer", {})), act(question), act(("set_timer", {})), say("Done."))
+    brain, _ = make({"gemini": ai})
+
+    async def answer(question, choices, outside):
+        """Answer."""
+        return "ten seconds"
+
+    brain._ask_person = answer
+    asyncio.run(brain.handle("set a timer", at="when the user said it"))
+    assert seen == ["when the user said it", "after the answer"]
+
+
+@pytest.mark.parametrize(
+    ("order", "allowed", "prepared"),
+    [
+        (["claude_code", "gemini"], True, 1),
+        (["gemini", "claude_code"], True, 0),  # Another AI answers first.
+        (["claude_code", "gemini"], False, 0),  # The user did not allow RT to start it.
+    ],
+)
+def test_claude_code_gets_ready_only_if_it_answers_first(ran, order, allowed, prepared):
+    """It is a program that takes memory, and RT may start it only with the user's permission."""
+
+    class Program(FakeAI):
+        """An AI that can be started ahead."""
+
+        got = []
+
+        def get_ready(self, system):
+            """Start."""
+            self.got.append(system)
+
+    Program.got = []
+    brain, _ = make({"claude_code": Program(), "gemini": FakeAI()}, order=order)
+    brain._settings.claude_code_enabled = allowed
+    brain.get_ready()
+    assert Program.got == [brain._instructions()] * prepared

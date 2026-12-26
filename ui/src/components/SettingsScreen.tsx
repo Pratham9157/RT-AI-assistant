@@ -11,6 +11,7 @@ import { AiSettings } from './AiSettings'
 import { ColourSettings } from './Colours'
 import { CARD, Switch } from './controls'
 import { Screen, type ScreenFrame } from './Screen'
+import type { KeyProvider } from './KeyField'
 import { VoiceSettings } from './VoiceSettings'
 
 interface SettingsScreenProps {
@@ -32,6 +33,9 @@ export function SettingsScreen({ state, connected, demo, frame, meter, send, dis
 
   // The core now checks again which AIs are ready, because the user may just have installed one.
   useEffect(() => void send({ type: 'open_settings' }), [])
+
+  /** Pass a key on. It is not kept anywhere in the window. */
+  const saveKey = (provider: KeyProvider, key: string) => send({ type: 'save_key', provider, key })
 
   /** Forget a recorded wake word. */
   function deleteWord(name: string): void {
@@ -74,14 +78,11 @@ export function SettingsScreen({ state, connected, demo, frame, meter, send, dis
       )}
       {/* Without the core nothing can be saved, so the controls are turned off until it is back. */}
       <fieldset disabled={!connected} className="contents">
-        <AiSettings
-          shown={shown}
-          problems={state.problems}
-          onEdit={onEdit}
-          onKey={(provider, key) => send({ type: 'save_key', provider, key })}
-        />
+        <AiSettings shown={shown} problems={state.problems} onEdit={onEdit} onKey={saveKey} />
         <VoiceSettings
           shown={shown}
+          problems={state.problems}
+          onKey={saveKey}
           recording={state.recording}
           meter={meter}
           speaking={state.rt === 'speaking'}

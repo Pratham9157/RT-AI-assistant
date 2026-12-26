@@ -10,6 +10,27 @@ import { pretendPc } from './demoPc'
 import { pretendSettings } from './demoSettings'
 import type { Action, Approval, Args, RtState } from './events'
 
+/** What was said before ?demo=long begins: long and short, three languages, as in daily use. */
+const EARLIER: [asked: string, answer: string, cannot?: boolean][] = [
+  ['ક્રોમ ખોલો', 'ખોલી દીધું.'],
+  ['To.', 'Sorry, I didn’t catch what you meant by “To.” What would you like me to do?'],
+  [
+    'ગુજરાતીમાં મને એક કાવત બોલીને બતાવો',
+    'ચોક્કસ, હું તમને એક નાની કવિતા સંભળાવી રહ્યો છું. સૂરજ ઊગે પૂરબમાં, પંખી ગાય ગીત મીઠાં, હસતાં રહો, પ્રેમ વહાવો, જીવન બને સુંદર ગીત.',
+  ],
+  ['पंखा चालू कर दो', 'यह काम मुझसे नहीं हो सकता: पंखा चालू करना। कारण: RT सिर्फ़ इस PC को चलाता है।', true],
+  [
+    'Find the electricity bill I downloaded last month and tell me how much it is',
+    'I found it: Torrent_Power_Electricity_Bill_November_2026_Consumer_No_100482291_final_signed(2).pdf in Downloads. The amount is ₹2,340, and it is due on 4 January.',
+  ],
+  ['आवाज़ थोड़ी कम करो', 'हो गया, आवाज़ अब चालीस प्रतिशत है।'],
+  ['Thanks', 'Any time!'],
+  [
+    'કાલે સવારે આઠ વાગ્યે મમ્મીને ફોન કરવાનું યાદ કરાવજે, અને what is the difference between a virus and bacteria?',
+    'સારું, કાલે સવારે આઠ વાગ્યે યાદ કરાવીશ. Bacteria એક જ કોષના જીવ છે અને જાતે જીવી શકે છે, જ્યારે virus ઘણો નાનો હોય છે અને બીજા જીવના કોષમાં જ વધે છે. તેથી antibiotics ફક્ત bacteria સામે કામ કરે છે, virus સામે નહીં. શરદી અને flu virus થી થાય છે.',
+  ],
+]
+
 /** Thrown inside the script to leave it when the demo stops or restarts. */
 class Stopped extends Error {}
 
@@ -80,7 +101,9 @@ export function startDemo(listener: Listener, kind: string): Link {
     const ask = async (tool: string, args: Args, reason: Approval['reason'], result: string, usual: boolean, patience = 7) => {
       const id = `demo-${++ids}`
       be('asking')
-      onEvent({ type: 'approval', id, tool, args, reason, expires_in: 60 })
+      // As in the core: of all actions, only those in another window can be allowed for the whole task.
+      const whole_task = tool === 'click'
+      onEvent({ type: 'approval', id, tool, args, reason, whole_task, expires_in: 60 })
       const approved = await new Promise<boolean>((resolve) => {
         answerQuestion = resolve
         setTimeout(resolve, patience * 1000, usual)
@@ -115,6 +138,24 @@ export function startDemo(listener: Listener, kind: string): Link {
       // With all that can appear around it, for the tests of the layout.
       if (kind === 'choice') onEvent({ type: 'talking', on: true })
       if (kind === 'choice') await pick('કયું એકાઉન્ટ ખોલું? There are three of them.', accounts, accounts[0]!, 60)
+      if (kind === 'task') await ask('click', { window: 'YouTube - Edge', control: 'Search' }, 'risky', 'Clicked.', false, 60)
+      if (kind.startsWith('long')) {
+        // "long-4" stops after the fourth one, to look at it alone.
+        const only = Number(kind.split('-')[1])
+        for (const each of EARLIER.slice(0, only || undefined)) {
+          say('user', each[0])
+          say('rt', each[1], each[2])
+        }
+        if (only) return
+        notebook.remind('ચા ઉતારવાની છે', 1) // As a timer, see Countdown.tsx.
+        await wait(5)
+        await hear('यूट्यूब पर वो पुराना गाना चलाओ जो मैंने कल सुना था, और थोड़ी आवाज़ बढ़ा दो')
+        await act('read_screen', { window: 'YouTube - Edge' }, 'History, 14 videos')
+        await act('play_youtube', { query: 'Lag Ja Gale - Lata Mangeshkar' }, 'Playing.')
+        await act('set_volume', { percent: 65 }, 'The volume is 65%.')
+        await reply('“लग जा गले” चल रहा है, लता मंगेशकर की आवाज़ में। आवाज़ अब पैंसठ प्रतिशत है। कल आपने इसके बाद दो और गाने सुने थे: “अजीब दास्ताँ है ये” और “प्यार किया तो डरना क्या”। इन्हें भी लाइन में लगा दूँ?')
+        return notebook.remind('ચા ઉતારવાની છે', 0)
+      }
       if (kind === 'question') await ask('delete_file', { path: 'C:\\Users\\Demo\\notes.txt' }, 'risky', 'Moved to the Recycle Bin.', false, 60)
       for (;;) {
         // Gujarati: open an app.
@@ -137,8 +178,8 @@ export function startDemo(listener: Listener, kind: string): Link {
         await act('open_website', { url: 'https://mail.google.com' }, 'Opened in the browser.')
         await act('read_screen', {}, 'Choose an account')
         const account = await pick('બે એકાઉન્ટ છે. કયું ખોલું?', accounts, 'બીજું વાળું')
-        await act('click', { window: 'Google - Edge', control: account }, 'Clicked.')
-        await reply('જીમેલ ખુલી ગયું છે.')
+        const clicked = await ask('click', { window: 'Google - Edge', control: account }, 'risky', 'Clicked.', true)
+        await reply(clicked ? 'જીમેલ ખુલી ગયું છે.' : 'સારું, મેં કંઈ દબાવ્યું નથી.')
         onEvent({ type: 'talking', on: false })
         await wait(2)
 

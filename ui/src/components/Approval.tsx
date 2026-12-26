@@ -77,7 +77,7 @@ export function Approval({ question, others, listening, demo, groups, onAnswer, 
       ref={dialog}
       role="alertdialog"
       aria-labelledby="ask-title"
-      aria-describedby="ask-reason ask-exact"
+      aria-describedby={`${question.whole_task ? 'ask-whole ' : ''}ask-reason ask-exact`}
       onKeyDown={(event) => {
         if (event.key !== 'Escape') return
         event.preventDefault() // The window closes this question itself, after answering.
@@ -93,7 +93,7 @@ export function Approval({ question, others, listening, demo, groups, onAnswer, 
       {/* RT moves here and forms the picture of the action, in amber. It gives up its place first,
           because seeing the exact values matters more. */}
       <div data-orb-slot aria-hidden className="h-52 min-h-24 shrink-[99] compact:hidden [@media(max-height:639px)]:hidden" />
-      <div className="relative flex min-h-0 flex-col gap-4 rounded-4xl border border-seam bg-plate p-6 shadow-[0_30px_60px_-24px_#000] compact:h-full compact:justify-end compact:gap-2 compact:rounded-none compact:border-0 compact:p-3">
+      <div className="relative flex min-h-0 flex-col gap-4 rounded-4xl glass bg-plate [--shine:var(--color-warn)] p-6 compact:h-full compact:justify-end compact:gap-2 compact:rounded-none compact:border-0 compact:p-3">
         {/* Light runs around the edge, but nothing in here ever moves. See useStill.ts for the reason. */}
         <span aria-hidden className="trail compact:hidden" />
         <div>
@@ -104,6 +104,13 @@ export function Approval({ question, others, listening, demo, groups, onAnswer, 
           {demo && <p className="mt-1 text-sm text-warn">Demo: nothing will really happen.</p>}
           {/* The label of the window is covered now, and the user must always know this. */}
           {listening && <p className="mt-1 text-sm text-warn">Listening. Say “yes, do it” or “no”.</p>}
+          {/* Up here and never scrolled away, because this yes is worth more than others. */}
+          {question.whole_task && (
+            <p id="ask-whole" className="mt-1.5 leading-snug compact:mt-1 compact:text-sm">
+              <strong className="font-semibold">Yes counts for this whole task:</strong> also for the next clicks and typing in this
+              window. RT asks again before it sends, pays or deletes anything.
+            </p>
+          )}
           {others > 0 && <p className="mt-1 text-sm text-quiet">{others} more to answer after this one.</p>}
         </div>
 
@@ -165,7 +172,8 @@ function Exact({ tool, args }: { tool: string; args: [string, unknown][] }) {
 /** One name and value. `isolate` stops right-to-left text from changing the text around it. */
 function Row({ name, value }: { name: string; value: string }) {
   return (
-    <div>
+    // In a small window side by side, so that more of them can be seen at once.
+    <div className="compact:grid compact:grid-cols-[auto_minmax(0,1fr)] compact:items-baseline compact:gap-2.5">
       <dt className="text-xs text-quiet">{name}</dt>
       <dd className="isolate-text whitespace-pre-wrap wrap-anywhere">
         {value === '' ? (

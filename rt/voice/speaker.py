@@ -7,7 +7,8 @@ installed in Windows is used instead.
 Which voices: Ava, Emma, Andrew and Brian were made for conversations and speak many languages, so RT stays
 the same person when the language changes. They skip Gujarati letters, though. Those are written in Hindi
 letters for them, which stand for the same sounds. Swara and Madhur are Microsoft's voices for India, with a
-partner for each other language.
+partner for each other language. Priya, Ritu, Shubh and Ratan sound the most natural in Hindi and Gujarati.
+They come from Sarvam and need the user's own key. See sarvam.py.
 """
 
 import asyncio
@@ -17,15 +18,17 @@ import re
 from collections import Counter, deque
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, get_args
 
 import aiohttp  # Used by edge-tts, and needed here to recognise its "no connection" error.
 import edge_tts
 import numpy as np
 import soundfile
 
-from rt.config import MALE_VOICES, Settings, VoiceName
+from rt.config import MALE_VOICES, SarvamVoice, Settings, VoiceName
 from rt.voice import audio
+from rt.voice.sarvam import Sarvam
+from rt.voice.spoken import spoken
 
 Language = Literal["hi", "gu", "en"]
 
@@ -46,6 +49,8 @@ VOICES: dict[VoiceName, dict[Language, str]] = {
     },
     "swara": INDIAN_WOMAN,
     "madhur": INDIAN_MAN,
+    # These read for Sarvam's voices when Sarvam cannot.
+    **{name: INDIAN_MAN if name in MALE_VOICES else INDIAN_WOMAN for name in get_args(SarvamVoice)},
 }
 # Windows language codes, best match first. English prefers India, then Britain, then the US.
 WINDOWS_CODES: dict[Language, list[str]] = {"hi": ["439"], "gu": ["447"], "en": ["4009", "809", "409"]}
@@ -55,6 +60,8 @@ MAX_REQUESTS = 3  # The service closed connections when 22 requests were sent at
 TRIES = 3
 PAUSE = 0.25  # Seconds of silence after a sentence. The service adds about 0.9, which made RT slow.
 RETRY_DELAY = 0.5  # Seconds before the second try. The third waits twice as long.
+# Seconds to go back after a pause. The speakers take sound early, so the last bit before it was never heard.
+STEP_BACK = 0.3
 
 # The sentences RT is saying now and said just before. The listener reads this, so that RT saying
 # its own name does not wake it. Two are kept because the listener runs slightly behind.
@@ -138,14 +145,21 @@ def split(text: str) -> list[Piece]:
 # ---------- Making the sound ----------
 
 
-def _in_hindi_letters(text: str) -> str:
+# The voices take the text for Hindi, which has no such letters, and skipped them: "મળી" (found) became "મી",
+# and "બૅટરી" (battery) became "ડરી". So each is replaced by the closest one that Hindi has.
+CLOSEST = str.maketrans({"ळ": "ल", "ॅ": "ै", "ऍ": "ऐ", "ः": None})
+
+
+def in_hindi_letters(text: str) -> str:
     """Write Gujarati with Hindi letters. Unicode keeps both alphabets in the same order, 384 places apart."""
-    return "".join(chr(ord(c) - 384) if "\u0a80" <= c <= "\u0aff" else c for c in text)
+    if not any("\u0a80" <= c <= "\u0aff" for c in text):
+        return text  # Hindi stays as it is.
+    return "".join(chr(ord(c) - 384) if "\u0a80" <= c <= "\u0aff" else c for c in text).translate(CLOSEST)
 
 
 async def _online_voice(piece: Piece, name: str) -> np.ndarray:
     """Ask one of Microsoft's voices to read some text."""
-    text = _in_hindi_letters(piece.text) if "Multilingual" in name else piece.text
+    text = in_hindi_letters(piece.text) if "Multilingual" in name else piece.text
     # Its own retries are off because Speaker._fetch already retries every kind of failure.
     request = edge_tts.Communicate(text, name, connect_timeout=5, receive_timeout=10, max_retries=0)
     mp3 = b"".join([chunk["data"] async for chunk in request.stream() if chunk["type"] == "audio"])
@@ -203,36 +217,53 @@ class _Playback:
 
     def __init__(self, on_level: Callable[[float], None]) -> None:
         """Open the speakers."""
+        self.paused = False
+        self._was_paused = False  # Whether that happened since play() last looked at the time.
         self._on_level = on_level
         self._loop = asyncio.get_running_loop()
-        self._left = np.zeros(0, np.float32)  # Sound that has not been played yet.
+        self._sound, self._place = np.zeros(0, np.float32), 0  # What to play, and how far it is.
         self._used_up = asyncio.Event()
         self._silent = False
         self._stream = audio.open_speakers(self._fill)
 
     def _fill(self, out: np.ndarray) -> None:
         """Copy the next bit of sound into the speakers. Runs on the sound system's thread."""
-        chunk = self._left[: len(out)]
-        if self._silent or len(chunk) == 0:
+        chunk = self._sound[self._place : self._place + len(out)]
+        if self._silent or self.paused or len(chunk) == 0:
             out[:] = 0
             return
         out[: len(chunk)] = chunk
         out[len(chunk) :] = 0
-        self._left = self._left[len(chunk) :]
+        self._place += len(chunk)
         self._on_level(audio.level(chunk))
-        if len(self._left) == 0:
+        if self._place == len(self._sound):
             self._loop.call_soon_threadsafe(self._used_up.set)
 
     async def play(self, samples: np.ndarray) -> None:
         """Play some sound and wait until the speakers have taken all of it."""
         self._used_up.clear()
-        self._left = samples
+        self._sound, self._place = samples, 0
         # If the speakers are unplugged they stop asking for sound. Without a limit RT would
         # believe it is still speaking, and would ignore the user from then on.
-        try:
-            await asyncio.wait_for(self._used_up.wait(), len(samples) / audio.VOICE_RATE + 3)
-        except TimeoutError:
-            raise RuntimeError("The speakers stopped responding.") from None
+        while True:
+            self._was_paused = self.paused
+            try:
+                await asyncio.wait_for(self._used_up.wait(), len(samples) / audio.VOICE_RATE + 3)
+                return
+            except TimeoutError:
+                if not self._was_paused:  # A pause takes as long as the user speaks, so wait again.
+                    raise RuntimeError("The speakers stopped responding.") from None
+
+    def pause(self) -> None:
+        """Go silent at once, including what the speakers already hold, and keep the place."""
+        self.paused = self._was_paused = True
+        self._stream.abort()
+
+    def resume(self) -> None:
+        """Go on from about there."""
+        self._place = max(0, self._place - int(STEP_BACK * audio.VOICE_RATE))
+        self.paused = False
+        self._stream.start()
 
     async def finish(self) -> None:
         """Wait until the last sound has really been heard, not only handed over."""
@@ -240,6 +271,7 @@ class _Playback:
 
     def silence(self) -> None:
         """Stop the sound at once, including what the speakers already hold."""
+        self.paused = False
         self._silent = True
         self._stream.abort()
 
@@ -255,14 +287,21 @@ class Speaker:
     system's thread, so it must return quickly and must not touch asyncio directly.
     """
 
-    speaking: bool  # True while sound is coming out. The listener uses it to ignore RT's voice.
+    speaking: bool  # True while sound is coming out, so not during a pause. The listener needs to know.
 
-    def __init__(self, on_level: Callable[[float], None], settings: Settings) -> None:
+    def __init__(
+        self,
+        on_level: Callable[[float], None],
+        settings: Settings,
+        on_problem: Callable[[str], None] = lambda text: None,
+    ) -> None:
         """Prepare to speak. Nothing is opened until there is something to say.
 
-        The settings are shared, so another voice is used from the next reply on.
+        The settings are shared, so another voice is used from the next reply on. on_problem receives a
+        sentence for the user when the chosen voice cannot speak and another one takes over.
         """
         self.speaking = False
+        self._sarvam = Sarvam(on_problem)
         self._on_level, self._settings = on_level, settings
         self._requests = asyncio.Semaphore(MAX_REQUESTS)
         self._turn = asyncio.Lock()  # One reply at a time, in the order they were requested.
@@ -274,7 +313,8 @@ class Speaker:
 
         Raises NoVoiceError if no voice can speak it. The text is then only shown.
         """
-        reply = asyncio.create_task(self._speak(split(text), voice or self._settings.voice))
+        pieces = [Piece(spoken(piece.text, piece.language), piece.language) for piece in split(text)]
+        reply = asyncio.create_task(self._speak(pieces, voice or self._settings.voice))
         self._replies.add(reply)
         try:
             await asyncio.wait({reply})
@@ -293,6 +333,35 @@ class Speaker:
         for reply in list(self._replies):
             reply.get_loop().call_soon_threadsafe(reply.cancel)
 
+    def pause(self) -> None:
+        """Go silent at once, and keep the place. Can be called from any thread, and at any time.
+
+        Does nothing if no sound is coming out. A reply that is still being prepared begins as usual.
+        """
+        playback = self._playback
+        if playback and self.speaking:
+            playback.pause()
+            self.speaking = False
+            self._on_level(0.0)
+
+    @property
+    def paused(self) -> bool:
+        """Whether RT is in the middle of a sentence, and waits for resume() or stop()."""
+        return self._playback is not None and self._playback.paused
+
+    def resume(self) -> bool:
+        """Go on after pause(). Returns False if nothing was left to say, or RT was not paused."""
+        playback = self._playback
+        if playback is None or not playback.paused:
+            return False
+        self.speaking = True  # Before any sound comes out, so the listener is never late.
+        try:
+            playback.resume()
+        except Exception:  # The speakers were unplugged in the meantime.
+            self.stop()
+            return False
+        return True
+
     def _quiet(self) -> None:
         """Cut off the current sound."""
         if self._playback:
@@ -309,7 +378,7 @@ class Speaker:
                         self._playback = _Playback(self._on_level)
                     # These are set before any sound comes out, so the listener is never late.
                     recently_said.append(piece.text)
-                    self.speaking = True
+                    self.speaking = not self._playback.paused  # The user can interrupt between two sentences.
                     await self._playback.play(samples)
                 if self._playback:
                     await self._playback.finish()
@@ -325,9 +394,13 @@ class Speaker:
                 self._on_level(0.0)
 
     async def _fetch(self, piece: Piece, voice: VoiceName) -> np.ndarray:
-        """Get the sound for one sentence, from the online service or else from Windows."""
+        """Get the sound for one sentence, from an online service or else from Windows."""
         is_male = voice in MALE_VOICES
         async with self._requests:
+            if voice in get_args(SarvamVoice):
+                samples = await self._sarvam.read(piece.text, piece.language, voice)
+                if samples is not None:
+                    return _without_silence(samples)
             for attempt in range(1, TRIES + 1):
                 # The last try goes to the other kind of voice, in case the service has a problem with one.
                 names = VOICES[voice] if attempt < TRIES else INDIAN_MAN if is_male else INDIAN_WOMAN

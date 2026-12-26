@@ -1,6 +1,8 @@
 /**
- * Things the user can ask, gliding past under RT. A click puts one into the text box, ready to change
- * or send.
+ * Things the user can ask. A click puts one into the text box, ready to change or send.
+ *
+ * Before anything was said, they glide past under RT. Later they stand still on the stage, behind the button
+ * "Ideas". See Conversation.tsx.
  *
  * Adapted from "Infinite Slider" of Motion Primitives, see THIRD_PARTY.md. Written as a CSS animation,
  * so it costs nothing while it moves.
@@ -19,36 +21,46 @@ const EXAMPLES = [
   'મારી પાસે કેટલી બેટરી છે?',
 ]
 
-/** The strip of examples. */
-export function Examples({ onTry }: { onTry: (text: string) => void }) {
+interface ExamplesProps {
+  gliding?: boolean // In one row that moves. Otherwise all of them stand still, one beside the other.
+  onTry: (text: string) => void
+}
+
+/** The examples as buttons. */
+export function Examples({ gliding = false, onTry }: ExamplesProps) {
   const calm = useReducedMotion()
-  // The second copy fills the gap that the first one leaves. It is only for the eye and the mouse.
-  const copies = calm ? [false] : [false, true]
+  if (!gliding || calm) {
+    return <List onTry={onTry} className={`flex-wrap ${gliding ? 'max-w-2xl justify-center low:hidden' : ''}`} />
+  }
   return (
-    <div
-      role="group"
-      aria-label="Examples"
-      className={`w-full max-w-2xl shrink-0 py-1 low:hidden mask-x-from-88% mask-x-to-100% ${calm ? 'overflow-x-auto px-8' : 'overflow-x-clip'}`}
-    >
-      <div className={`flex w-max ${calm ? '' : 'gliding'}`}>
-        {copies.map((copy) => (
-          <ul key={String(copy)} aria-hidden={copy} className="flex gap-2 pr-2">
-            {EXAMPLES.map((text) => (
-              <li key={text}>
-                <button
-                  type="button"
-                  tabIndex={copy ? -1 : undefined}
-                  lang={LANG[scriptOf(text)]}
-                  onClick={() => onTry(text)}
-                  className="h-9.5 rounded-full border border-seam bg-plate/90 px-4 whitespace-nowrap hover:border-ink hover:bg-ink hover:text-page"
-                >
-                  {text}
-                </button>
-              </li>
-            ))}
-          </ul>
-        ))}
+    // They come out of the dark and dissolve in it. A short fade would look as if they were cut off.
+    <div className="w-full max-w-2xl shrink-0 overflow-x-clip py-1 mask-x-from-60% mask-x-to-98% low:hidden">
+      <div className="gliding flex w-max">
+        <List onTry={onTry} className="pr-2" />
+        {/* The second copy fills the gap that the first one leaves. It is only for the eye and the mouse. */}
+        <List onTry={onTry} className="pr-2" copy />
       </div>
     </div>
+  )
+}
+
+/** All examples once. */
+function List({ onTry, className, copy }: { onTry: (text: string) => void; className: string; copy?: boolean }) {
+  return (
+    <ul aria-label="Examples" aria-hidden={copy} className={`flex gap-2 ${className}`}>
+      {EXAMPLES.map((text) => (
+        <li key={text}>
+          <button
+            type="button"
+            tabIndex={copy ? -1 : undefined}
+            lang={LANG[scriptOf(text)]}
+            onClick={() => onTry(text)}
+            className="min-h-9.5 rounded-full border border-seam bg-plate/90 px-4 text-left transition-colors hover:border-ink hover:bg-ink hover:text-page compact:min-h-8 compact:px-3 compact:text-sm"
+          >
+            {text}
+          </button>
+        </li>
+      ))}
+    </ul>
   )
 }

@@ -1,19 +1,12 @@
-/**
- * The AI part of Settings: which AIs RT may use, in which order, and their keys.
- *
- * Safety: a key only ever exists in its text field. It is sent and the field is emptied in the same
- * moment, so React, messages and the console never hold it. The core never sends a key back.
- */
+/** The AI part of Settings: which AIs RT may use, in which order, and their keys. */
 import { motion } from 'motion/react'
-import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
-import type { ClientMessage, ProviderName, SettingsShown } from '../events'
+import { useState } from 'react'
+import type { ProviderName, SettingsShown } from '../events'
 import { AlertIcon, DoneIcon, EndedIcon, SendIcon } from '../icons'
 import { isUsable, moved, PROVIDER_NAMES } from '../settings'
 import type { Edits, Problem } from '../state'
-import { BUTTON, CARD, FIELD, Switch } from './controls'
-
-/** The providers that work with a key. */
-type KeyProvider = Extract<ClientMessage, { type: 'save_key' }>['provider']
+import { BUTTON, CARD, Switch } from './controls'
+import { KeyField, type KeyProvider } from './KeyField'
 
 // What each AI is and needs. `address` is where to get a key. It is plain text and not a link,
 // because a link would replace RT's own window with that website.
@@ -119,6 +112,7 @@ export function AiSettings({ shown, problems, onEdit, onKey }: AiSettingsProps) 
               {name !== 'claude_code' && name !== 'ollama' && (
                 <KeyField
                   provider={name}
+                  name={PROVIDER_NAMES[name]}
                   address={ABOUT[name].address!}
                   shown={shown}
                   problems={problems}
@@ -146,80 +140,5 @@ function Readiness({ shown, name }: { shown: SettingsShown; name: ProviderName }
       <Icon className="size-4 shrink-0" />
       {words}
     </p>
-  )
-}
-
-const SAVING = 'Saving…'
-const REMOVING = 'Removing…'
-
-interface KeyFieldProps extends Pick<AiSettingsProps, 'shown' | 'problems' | 'onKey'> {
-  provider: KeyProvider
-  address: string
-}
-
-/** Enter, replace or remove one key. */
-function KeyField({ provider, address, shown, problems, onKey }: KeyFieldProps) {
-  const id = useId()
-  const field = useRef<HTMLInputElement>(null) // Read only when saving, so the key is never copied.
-  const [note, setNote] = useState('')
-  const name = PROVIDER_NAMES[provider]
-  const saved = shown.ready[provider]
-
-  // The core answers with a problem if it did not work, and with new settings if it did. The problem
-  // is checked first, so a failed save is never called saved. New settings can also arrive for
-  // another reason, so they only count if they say what the user wanted.
-  useEffect(() => setNote(''), [problems])
-  useEffect(
-    () => setNote((old) => (old === SAVING && saved ? 'Key saved.' : old === REMOVING && !saved ? 'Key removed.' : old)),
-    [shown],
-  )
-
-  /** Send the key, or an empty one to remove it, and empty the field at once. */
-  function send(key: string): void {
-    if (!onKey(provider, key)) return // Not connected. The user can try the same key again.
-    field.current!.value = ''
-    field.current!.focus() // The Remove button may disappear, and the focus must not go with it.
-    setNote(key ? SAVING : REMOVING)
-  }
-
-  /** Save with the button or the Enter key. */
-  function submit(event: SyntheticEvent): void {
-    event.preventDefault()
-    send(field.current!.value.trim())
-  }
-
-  return (
-    <form onSubmit={submit} className="mt-2">
-      <label htmlFor={id} className="text-sm text-quiet">
-        {saved ? `Replace the saved ${name} key. ` : `${name} key. `}
-        Get one at <span className="text-ink select-all">{address}</span>
-      </label>
-      <div className="mt-1 flex gap-2">
-        {/* The browser checks `pattern`: the core only accepts keys without spaces, up to 400 characters.
-            Its message is `title`, which never repeats the key. */}
-        <input
-          ref={field}
-          id={id}
-          type="password"
-          required
-          pattern="\s*[!-~]{1,400}\s*"
-          title="A key has no spaces and at most 400 characters."
-          autoComplete="off"
-          spellCheck={false}
-          className={FIELD}
-        />
-        <button type="submit" aria-label={`Save ${name} key`} className={BUTTON}>
-          Save
-        </button>
-        {saved && (
-          <button type="button" aria-label={`Remove ${name} key`} onClick={() => send('')} className={BUTTON}>
-            Remove
-          </button>
-        )}
-      </div>
-      <p role="status" className="text-sm">
-        {note}
-      </p>
-    </form>
   )
 }

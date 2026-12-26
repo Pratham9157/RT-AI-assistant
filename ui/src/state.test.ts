@@ -1,13 +1,13 @@
 /** Tests for how each message from the core changes the window. */
 import { expect, test } from 'vitest'
 import { parseEvent, type Action, type Approval, type Choice, type Level, type Reminder, type RtEvent } from './events'
-import { newestAction, reduce, START, type Input, type WindowState } from './state'
+import { exchangesOf, newestAction, reduce, START, type Input, type WindowState } from './state'
 
 const event = (e: Exclude<RtEvent, Level>, now = 0): Input => ({ kind: 'event', event: e, now })
 const open: Input = { kind: 'connection', connection: 'open', retryAt: null }
 const lost: Input = { kind: 'connection', connection: 'lost', retryAt: 500 }
 const running: Action = { type: 'action', id: 'a', tool: 'open_app', args: { name: 'chrome' }, status: 'running', result: '' }
-const question: Approval = { type: 'approval', id: 'q', tool: 'delete_file', args: {}, reason: 'risky', expires_in: 30 }
+const question: Approval = { type: 'approval', id: 'q', tool: 'delete_file', args: {}, reason: 'risky', whole_task: false, expires_in: 30 }
 
 const which: Choice = { type: 'choice', id: 'w', question: 'Which account?', choices: ['Home', 'Work'], outside_text: false, expires_in: 180 }
 
@@ -64,6 +64,13 @@ test('replies are announced, and lines typed by the user are not', () => {
   )
   expect(state.lines.map((l) => l.text)).toEqual(['ક્રોમ ખોલો', 'ખુલી ગયું'])
   expect(state.announcements.map((a) => a.text)).toEqual(['ખુલી ગયું'])
+})
+
+test('lines are put together in pairs, also when an answer or a question is missing', () => {
+  const said = [['rt', 'Downloading'], ['user', 'A'], ['user', 'B'], ['rt', 'b'], ['rt', 'Ready']] as const
+  const state = after(...said.map(([role, text]) => event({ type: 'message', role, text })))
+  const pairs = exchangesOf(state.lines).map(({ asked, answer }) => [asked?.text, answer?.text])
+  expect(pairs).toEqual([[undefined, 'Downloading'], ['A', undefined], ['B', 'b'], [undefined, 'Ready']])
 })
 
 test('problems stay until closed, and a repeated one is not shown twice', () => {

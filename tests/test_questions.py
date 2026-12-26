@@ -8,10 +8,12 @@ from rt.events import Approval
 from rt.questions import (
     ANYTHING,
     ASK,
+    ASK_WHOLE_TASK,
     LIMIT,
     MORE_ON_SCREEN,
     READ_OUTSIDE_TEXT,
     WANTS,
+    doing,
     spoken_choice,
     spoken_question,
 )
@@ -77,6 +79,22 @@ def test_a_question_says_what_matters(tool, args, said):
     assert said in ask_about(tool, "after_untrusted_text", **args)
 
 
+@pytest.mark.parametrize("language", ["en", "hi", "gu"])
+def test_a_yes_for_a_whole_task_is_said(language):
+    """The user must hear that this yes covers more than one step."""
+    question = Approval(
+        id="1",
+        tool="click",
+        args={"window": "YouTube", "control": "Search"},
+        reason="risky",
+        expires_in=30,
+        whole_task=True,
+    )
+    assert ASK_WHOLE_TASK[language] in spoken_question(question, language)
+    one_step = question.model_copy(update={"whole_task": False})
+    assert ASK_WHOLE_TASK[language] not in spoken_question(one_step, language)
+
+
 def test_a_folder_is_called_a_folder(tmp_path, monkeypatch):
     """Its name alone sounds like one file. Outside the home folder RT does not look at the disk."""
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
@@ -118,8 +136,20 @@ def test_a_question_after_outside_text_warns(language):
 def test_every_risky_action_has_its_own_sentence():
     """A new risky action needs a sentence in all three languages."""
     risky = {name for name, tool in TOOLS.items() if tool.risk is Risk.RISKY}
-    assert set(WANTS) == risky | CONFIRM_OVERHEARD
+    # Closing something asks after outside text. Then the user must hear what it is.
+    assert set(WANTS) == risky | CONFIRM_OVERHEARD | {"close_app", "close_tab"}
     assert all(set(words) == {"en", "hi", "gu"} for words in WANTS.values())
+
+
+def test_every_question_knows_the_words_of_its_action():
+    """People say "yes, delete it". For the power, it depends on what RT wants to do."""
+    for tool in WANTS:
+        args = {"action": "shut_down"} if tool == "power" else {}
+        assert doing(Approval(id="1", tool=tool, args=args, reason="risky", expires_in=60)), tool
+    restart = Approval(id="1", tool="power", args={"action": "restart"}, reason="risky", expires_in=60)
+    assert "restart" in doing(restart) and "shut" not in doing(restart)
+    unknown = Approval(id="1", tool="open_file", args={}, reason="after_untrusted_text", expires_in=60)
+    assert doing(unknown) == ""
 
 
 def test_choices_are_numbered():

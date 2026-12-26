@@ -16,6 +16,7 @@ import subprocess
 import threading
 import time
 import unicodedata
+from collections import Counter
 from collections.abc import Iterator
 from ctypes import wintypes
 from dataclasses import dataclass
@@ -104,13 +105,33 @@ def _pick_app(wanted: str, names: list[str]) -> str:
     raise LookupError(f"No installed app has that name. The closest are: {', '.join(closest)}.")
 
 
-@tool(Risk.CHANGES)
-def open_app(name: Name) -> str:
-    """Open an installed app by its English name, such as 'Chrome' or 'Notepad'."""
+@tool(Risk.SAFE)
+def open_app(
+    name: Name,
+    new_window: Annotated[bool, Field(description="Only if the user asks for it")] = False,
+) -> str:
+    """Open an installed app by its English name, such as 'Chrome' or 'Notepad', or show its open window."""
     apps = _apps()
     chosen = _pick_app(name, list(apps))
+    if not new_window:
+        # Starting it again would give one more window each time. If showing it fails, that is still the way.
+        with contextlib.suppress(LookupError, RuntimeError):
+            windows, is_app = _matching_windows(chosen)
+            if is_app:
+                bring_to_front(windows[0])
+                return f"{chosen} was already open, so RT showed its window."
+
+    before = {window.handle for window in _windows()}
     os.startfile("shell:AppsFolder\\" + apps[chosen])  # The id comes from Windows, not from the AI.
-    return f"Opened {chosen}."
+    # Wait for the window, because the next step may be to type or click in it.
+    for _ in range(30):
+        time.sleep(0.1)
+        new = [window for window in _windows() if window.handle not in before]
+        if new:
+            with contextlib.suppress(RuntimeError):
+                bring_to_front(new[0])  # Windows sometimes leaves a new window behind the others.
+            return f"Opened {chosen}."
+    return f"Started {chosen}, but no new window has appeared yet."
 
 
 # ---------- Windows ----------
@@ -233,7 +254,7 @@ def focus_window(name: Name) -> str:
 
 @tool(Risk.SAFE)
 def arrange_window(name: Name, action: Literal["minimise", "maximise", "restore"]) -> str:
-    """Minimise, maximise or restore an open window. Give the app's name or part of its title."""
+    """Change the size of an open window. Give the app's name or part of its title."""
     window = _matching_windows(name)[0][0]
     if is_rt(window):
         # A web page could ask for this, to hide what RT is doing or to cover the whole screen.
@@ -268,9 +289,11 @@ def _aim_to_close(name: str) -> Closing:
     return Closing(windows, all(_plain(name).replace(" ", "") == _plain(window.app) for window in windows))
 
 
-@tool(Risk.RISKY, aim=_aim_to_close)
+# Like clicking the X: an app with unsaved work asks by itself. So an order from the user is enough, and RT
+# asks only after it has read outside text.
+@tool(Risk.CHANGES, aim=_aim_to_close)
 def close_app(name: Name, target: Closing) -> str:
-    """Close all windows of an app, like clicking their X. Apps with unsaved work ask the user first."""
+    """Close all windows of an app, like clicking their X. For one tab of a browser use close_tab."""
     # Only what the question showed. Titles of a whole app may have changed, but were not shown.
     open_now = {(w.handle, w.app, "" if target.whole_app else w.title) for w in _windows()}
     windows = [
@@ -347,6 +370,17 @@ def set_brightness(percent: Percent) -> str:
     if not screens:
         raise RuntimeError("This screen does not let Windows change its brightness.")
     return f"The brightness is {percent}%."
+
+
+@tool(Risk.SAFE)
+def change_brightness(by: Annotated[int, Field(ge=-100, le=100, description="Such as 20 or -20")]) -> str:
+    """Make the screen brighter or darker than it is now. Use 20 if the user gives no amount."""
+    now = None
+    with contextlib.suppress(comtypes.COMError):  # Some screens give an error instead of no level.
+        now = _brightness()
+    if now is None:
+        raise RuntimeError("This screen does not let Windows change its brightness.")
+    return set_brightness(min(100, max(0, now + by)))
 
 
 def _press(key: int) -> None:
@@ -482,7 +516,7 @@ def window_picture(window: Window) -> bytes:
     raise RuntimeError("The picture is only black. That app may not allow pictures.")
 
 
-@tool(Risk.CHANGES)
+@tool(Risk.SAFE)
 def take_screenshot() -> str:
     """Save a picture of the whole screen in the Pictures\\RT folder. RT does not see the picture."""
     folder = safe_path("Pictures/RT")
@@ -493,12 +527,27 @@ def take_screenshot() -> str:
     return f"Saved as 'Pictures/RT/{file.name}'."
 
 
+def _biggest_apps() -> str:
+    """Name the three apps that use the most memory. An app such as a browser has many processes."""
+    # Only the user's own programs. They can close those, and Windows needs seconds to tell about its own.
+    user, used = psutil.Process().username(), Counter()
+    for process in psutil.process_iter():
+        with contextlib.suppress(psutil.Error):  # Protected, or it has just ended.
+            if process.username() == user:
+                used[re.sub(r"\.exe$", "", process.name(), flags=re.IGNORECASE)] += process.memory_info().rss
+    return ", ".join(
+        f"{name} {size / 1024**3:.1f} GB" if size >= 1024**3 else f"{name} {size / 1024**2:.0f} MB"
+        for name, size in used.most_common(3)
+    )
+
+
 @tool(Risk.SAFE)
 def system_status() -> str:
-    """Tell the date, time, battery, processor use, memory use and free disk space."""
+    """Tell the time, battery, free disk space, and what can make the PC slow: processor, memory, big apps."""
     battery = psutil.sensors_battery()  # None on a desktop PC.
     memory = psutil.virtual_memory()
     disk = shutil.disk_usage(Path.home())
+    hours = int(time.time() - psutil.boot_time()) // 3600
     power = (
         f"{battery.percent:.0f}%, {'charging' if battery.power_plugged else 'on battery'}"
         if battery
@@ -510,6 +559,8 @@ def system_status() -> str:
             f"Battery: {power}",
             f"Processor: {psutil.cpu_percent(interval=0.3):.0f}% in use",
             f"Memory: {memory.percent:.0f}% of {memory.total / 1024**3:.0f} GB in use",
+            f"Most memory: {_biggest_apps()}",
+            f"Not restarted for: {hours // 24} days and {hours % 24} hours",
             f"Disk: {disk.free / 1024**3:.0f} GB free of {disk.total / 1024**3:.0f} GB",
         ]
     )
@@ -520,9 +571,9 @@ def system_status() -> str:
 _waiting_power: threading.Timer | None = None  # The shutdown, restart or sleep that is counting down.
 
 
-@tool(Risk.CHANGES)
+@tool(Risk.SAFE)
 def lock_pc() -> str:
-    """Lock the PC, so the password is needed to use it."""
+    """Lock the PC."""
     if not _user32.LockWorkStation():
         raise ctypes.WinError(ctypes.get_last_error())
     return "Locked."
@@ -606,7 +657,7 @@ def _end_with_children(pid: int) -> None:
 
 @tool(Risk.RISKY, untrusted_output=True)
 async def run_command(
-    command: Annotated[str, Field(min_length=1, max_length=2000, description="Windows PowerShell command")],
+    command: Annotated[str, Field(min_length=1, max_length=2000)],
     timeout_seconds: Annotated[int, Field(ge=1, le=120)] = 30,
 ) -> str:
     """Run a PowerShell command and return its output. Use only when no other action can do the job."""

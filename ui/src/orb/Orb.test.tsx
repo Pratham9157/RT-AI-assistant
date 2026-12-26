@@ -9,6 +9,7 @@ vi.mock('./engine', () => ({ createOrb: () => engine }))
 const { Orb } = await import('./Orb')
 
 test('grains fly once for an action that is done, and never for one that failed', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }) // jsdom has none, because it has no layout.
   window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList
   Object.defineProperty(document, 'fonts', { value: { load: () => Promise.resolve([]) } })
   const root = createRoot(document.body.appendChild(document.createElement('div')))

@@ -160,7 +160,8 @@ export function createOrb(canvas: HTMLCanvasElement, find: Find) {
   /** Move with the reserved space. `part` is how much of the way, from 0 to 1. */
   function follow(part: number): boolean {
     const slot = find()?.getBoundingClientRect()
-    if (!slot?.width) return false
+    // With hardly any room, a tiny blot would remain. It steps back instead, as if its space were hidden.
+    if (!slot?.width || slot.height < 28) return false
     // In a small window it fills its space. In a large one it stops growing.
     const wanted = Math.max(1, Math.min(slot.width / 2.5, slot.height / 2.25, 270))
     const by = size ? part : 1

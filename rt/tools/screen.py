@@ -73,7 +73,7 @@ CLOCK = re.compile(r"\b\d{1,2}(:\d\d)+\b")
 
 WindowName = Annotated[
     str,
-    Field(min_length=1, max_length=400, description="The name from read_screen, with the [app] at its end"),
+    Field(min_length=1, max_length=400, description="From read_screen, with the [app] at its end"),
 ]
 ControlName = Annotated[
     str, Field(min_length=1, max_length=300, description="The exact name from read_screen")
@@ -447,7 +447,7 @@ def _use(element: Any) -> None:
 
 @tool(Risk.RISKY, untrusted_output=True, aim=_aim)
 def click(window: WindowName, control: ControlName, target: Place) -> str:
-    """Click a button, link, tab, check box or menu item in a window. Use read_screen first for its name."""
+    """Click a button, link, tab, check box or menu item in a window."""
     item = _again(target)
     try:
         _use(item.seen.element)
@@ -570,7 +570,7 @@ def _has_focus(element: Any) -> bool:
 
 @tool(Risk.RISKY, untrusted_output=True, aim=_aim_to_type)
 def type_text(window: WindowName, control: ControlName, text: OneLine, target: Place) -> str:
-    """Type one line into a text box, without pressing Enter. Use read_screen first for its name."""
+    """Type one line into a text box, without pressing Enter."""
     item = _again(target)
     _check_box(item)
     _type(target.window, item, text, enter=False)
@@ -587,8 +587,11 @@ def type_and_enter(window: WindowName, control: ControlName, text: OneLine, targ
 
 
 @tool(Risk.SAFE)
-def scroll(window: WindowName, to: Literal["up", "down", "top", "bottom"]) -> str:
-    """Scroll a window by about one page, or to its top or bottom."""
+def scroll(
+    to: Literal["up", "down", "top", "bottom"],
+    window: Annotated[str, Field(max_length=400, description="App name. Empty means the one used last")] = "",
+) -> str:
+    """Scroll a window by about a page, or to its top or bottom."""
     windows, names = _automation()
     places = windows.ElementFromHandle(_find_window(window).handle).FindAll(
         names.TreeScope_Subtree,

@@ -20,13 +20,14 @@ extra packages. Their licence texts are in `public/licences/` too.
 
 | In RT (`src/components/`) | Adapted from | Collection, licence |
 |---|---|---|
-| `AnimatedText.tsx` | Text Scramble, Text Effect, Sliding Number | [Motion Primitives](https://github.com/ibelick/motion-primitives), MIT |
+| `AnimatedText.tsx`, also used in `Countdown.tsx` | Text Scramble, Text Effect, Sliding Number | [Motion Primitives](https://github.com/ibelick/motion-primitives), MIT |
 | `Dock.tsx` | Dock | Motion Primitives |
 | `Examples.tsx` | Infinite Slider | Motion Primitives |
 | `Orbit.tsx` | Spinning Text | Motion Primitives |
-| `.trail` in `src/style.css`, around a question | Border Trail | Motion Primitives |
+| `Working.tsx`, and `shimmer` in `src/style.css` | Text Shimmer | Motion Primitives |
+| `.trail` in `src/style.css`, around a question and the stage | Border Trail | Motion Primitives |
 | `Dial.tsx` | Rotary Knob, Brightness Slider | [Watermelon UI](https://github.com/WatermelonCorp/watermelon-platform), MIT |
-| `MyDay.tsx` | Card Stack, Workflow Button | Watermelon UI |
+| `MyDay.tsx`, and the pile behind the stage in `Conversation.tsx` | Card Stack, and Workflow Button in `MyDay.tsx` | Watermelon UI |
 | `AiPicker.tsx`, and the glowing text box in `CommandBar.tsx` | AI Input | Watermelon UI |
 | `Tabs.tsx` | Fluid Tabs | Watermelon UI |
 

@@ -7,7 +7,7 @@ deciding how risky it is.
 import pytest
 from pydantic import ValidationError
 
-from rt.tools import files, memory, screen, system, web
+from rt.tools import browser, files, memory, screen, system, web
 from rt.tools.registry import TOOLS
 
 # name -> (risk, whether the result may contain text written by someone else)
@@ -23,24 +23,27 @@ AGREED = {
     "create_folder": ("changes", False),
     "move_or_rename": ("changes", False),
     "copy_file": ("changes", False),
-    "open_app": ("changes", False),
+    "open_app": ("safe", False),
     "focus_window": ("safe", False),
     "arrange_window": ("safe", False),
     "set_volume": ("safe", False),
     "change_volume": ("safe", False),
     "mute": ("safe", False),
     "set_brightness": ("safe", False),
+    "change_brightness": ("safe", False),
     "media_control": ("safe", False),
-    "take_screenshot": ("changes", False),
-    "lock_pc": ("changes", False),
+    "take_screenshot": ("safe", False),
+    "lock_pc": ("safe", False),
     "cancel_power": ("safe", False),
-    "search_web": ("changes", False),
+    "search_web": ("safe", False),
     "open_website": ("changes", False),
     "play_youtube": ("changes", False),
     "read_web_page": ("changes", True),
+    "browser": ("safe", False),
+    "close_tab": ("changes", False),
     "delete_file": ("risky", False),
     "organise_folder": ("risky", False),
-    "close_app": ("risky", False),
+    "close_app": ("changes", False),
     "power": ("risky", False),
     "run_command": ("risky", True),
     "read_screen": ("safe", True),
@@ -54,13 +57,13 @@ AGREED = {
     "set_reminder": ("changes", False),
     "list_reminders": ("safe", False),
     "remove_reminder": ("changes", False),
-    "reminder_done": ("changes", False),
+    "reminder_done": ("safe", False),
 }
 
 
 def test_every_action_has_the_agreed_risk():
     """The table above and the code must match exactly."""
-    modules = {module.__name__ for module in (files, memory, screen, system, web)}
+    modules = {module.__name__ for module in (browser, files, memory, screen, system, web)}
     ours = {n: (t.risk.value, t.untrusted_output) for n, t in TOOLS.items() if t.run.__module__ in modules}
     assert ours == AGREED
 
@@ -73,11 +76,17 @@ def test_every_action_has_the_agreed_risk():
         ("set_volume", {"percent": True}),
         ("change_volume", {"by": -101}),
         ("set_brightness", {"percent": -1}),
+        ("change_brightness", {"by": 101}),
+        ("change_brightness", {"by": "darker"}),
         ("mute", {"on": "yes"}),
         ("power", {"action": "format"}),
         ("power", {"action": "shut_down", "force": True}),
         ("arrange_window", {"name": "x", "action": "close"}),
         ("open_app", {"name": ""}),
+        ("browser", {"action": "close_tab"}),
+        ("open_website", {"url": "x.example", "new_tab": "yes"}),
+        ("play_youtube", {"query": "x", "number": 0}),
+        ("scroll", {"to": "left"}),
         ("run_command", {"command": "x" * 2001}),
         ("run_command", {"command": "x", "timeout_seconds": 9999}),
         ("find_files", {"kind": "secrets"}),
@@ -102,6 +111,13 @@ def test_odd_arguments_are_refused(name, args):
     """Out-of-range, wrong-type and invented arguments fail before the action runs."""
     with pytest.raises(ValidationError):
         TOOLS[name].arguments.model_validate(args)
+
+
+def test_the_ai_sees_only_defaults_that_say_something():
+    """The list goes along with every request, so empty defaults are left out. Checking still knows them."""
+    seen = TOOLS["play_youtube"].schema()["properties"]
+    assert "default" not in seen["new_tab"] and seen["number"]["default"] == 1
+    assert TOOLS["play_youtube"].arguments.model_validate({"query": "x"}).new_tab is False
 
 
 def test_every_action_can_be_described_to_the_ai():

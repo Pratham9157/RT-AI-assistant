@@ -43,6 +43,7 @@ export interface Approval {
   tool: string
   args: Args
   reason: 'risky' | 'after_untrusted_text' | 'overheard'
+  whole_task: boolean // True if a yes also covers the next clicks and typing in this window for this task.
   expires_in: number // Seconds until silence counts as "no".
 }
 
@@ -98,7 +99,9 @@ export interface ErrorEvent {
 export type ProviderName = 'claude_code' | 'gemini' | 'groq' | 'xai' | 'ollama'
 
 /** RT's voices. rt/voice/speaker.py says which of Microsoft's voices each name means. */
-export type VoiceName = 'ava' | 'emma' | 'andrew' | 'brian' | 'swara' | 'madhur'
+export type VoiceName =
+  | 'ava' | 'emma' | 'andrew' | 'brian' | 'swara' | 'madhur'
+  | 'priya' | 'ritu' | 'shubh' | 'ratan' // From Sarvam, with the user's own key.
 
 /** The user's preferences. The same fields as Settings in rt/config.py. */
 export interface Settings {
@@ -129,7 +132,7 @@ export interface SettingsShown {
   type: 'settings'
   settings: Settings
   /** Whether each AI has a saved key, is installed, or is running. Keys are never sent here. */
-  ready: Record<ProviderName, boolean>
+  ready: Record<ProviderName | 'sarvam', boolean> // For Sarvam's voices, whether a key is saved.
   recorded_words: string[]
   voice: boolean // False if RT was started without voice, so nothing can be recorded.
   first_run: boolean // True until settings are saved for the first time.
@@ -227,7 +230,7 @@ export type ClientMessage =
   | { type: 'use_pc'; tool: HandTool; args: Record<string, number | boolean | string> }
   | { type: 'open_settings' }
   | { type: 'save_settings'; settings: Settings }
-  | { type: 'save_key'; provider: 'gemini' | 'groq' | 'xai'; key: string } // An empty key removes it.
+  | { type: 'save_key'; provider: 'gemini' | 'groq' | 'xai' | 'sarvam'; key: string } // An empty key removes it.
   | { type: 'record_word'; name: string }
   | { type: 'delete_word'; name: string }
   | { type: 'forget_note'; id: string }

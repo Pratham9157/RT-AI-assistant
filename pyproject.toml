@@ -1,7 +1,7 @@
 # Describes the RT Python project: its name, the libraries it needs, and the checks it must pass.
 [project]
 name = "rt-assistant"
-version = "0.4.0"
+version = "0.5.0"
 description = "RT: a voice and text assistant that controls Windows in Hindi, Gujarati and English"
 requires-python = ">=3.12"
 license = "MIT"
@@ -21,6 +21,7 @@ dependencies = [
     "numpy",              # sound is handled as arrays of numbers
     "sounddevice",        # microphone and speakers
     "soundfile",          # decodes the voice service's MP3 audio
+    "pywebrtc-audio",     # takes RT's own voice out of what the microphone hears
     "edge-tts",           # natural Hindi, Gujarati and English voices
     "aiohttp",            # used by edge-tts, and needed to recognise its connection errors
     "onnxruntime",        # runs the models that turn speech into text on this PC

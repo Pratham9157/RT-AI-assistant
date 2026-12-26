@@ -168,7 +168,7 @@ def test_removing_rt_forgets_every_key(monkeypatch):
     forgotten = {}
     monkeypatch.setattr(setup, "set_key", forgotten.__setitem__)
     setup.forget_keys()
-    assert {"gemini", "groq", "xai"} <= set(forgotten) and set(forgotten.values()) == {""}
+    assert {"gemini", "groq", "xai", "sarvam"} <= set(forgotten) and set(forgotten.values()) == {""}
 
 
 def test_the_icon_has_plain_small_pictures():

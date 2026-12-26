@@ -17,9 +17,13 @@ import keyring
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints, ValidationError, field_validator
 
 ProviderName = Literal["claude_code", "gemini", "groq", "xai", "ollama"]
-VoiceName = Literal["ava", "emma", "andrew", "brian", "swara", "madhur"]
+KeyOwner = Literal[
+    ProviderName, "sarvam"
+]  # Services that can have a saved key. Sarvam only gives RT a voice.
+SarvamVoice = Literal["priya", "ritu", "shubh", "ratan"]
+VoiceName = Literal["ava", "emma", "andrew", "brian", "swara", "madhur", SarvamVoice]
 # Hindi and Gujarati verbs differ for women and men, so RT's words must fit its voice. See prompt.py.
-MALE_VOICES = {"andrew", "brian", "madhur"}
+MALE_VOICES = {"andrew", "brian", "madhur", "shubh", "ratan"}
 
 # Outside the project folder, so personal settings cannot be published to GitHub by accident.
 SETTINGS_FILE = Path(os.environ.get("APPDATA", Path.home())) / "RT" / "settings.json"
@@ -146,12 +150,12 @@ def replace_file(path: Path, text: str) -> None:
     temporary.replace(path)
 
 
-def get_key(provider: ProviderName) -> str | None:
-    """Return the saved API key for a provider, or None."""
+def get_key(provider: KeyOwner) -> str | None:
+    """Return the saved API key for a service, or None."""
     return keyring.get_password(KEYRING_SERVICE, provider)
 
 
-def set_key(provider: ProviderName, key: str) -> None:
+def set_key(provider: KeyOwner, key: str) -> None:
     """Save an API key in Windows Credential Manager. An empty key removes the saved one."""
     if key:
         keyring.set_password(KEYRING_SERVICE, provider, key)

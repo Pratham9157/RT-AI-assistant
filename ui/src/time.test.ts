@@ -1,7 +1,7 @@
 /** Tests for the times of reminders in words. */
 import { expect, test } from 'vitest'
 import type { Reminder } from './events'
-import { isMissed, repeatOf, whenOf } from './time'
+import { isMissed, isSoon, repeatOf, secondsTo, whenOf } from './time'
 
 const now = new Date('2026-12-26T14:30:00')
 const reminder: Reminder = { id: 'r', text: 'Tea', at: '2026-12-26T14:28:00', repeat: 'never', rang: true }
@@ -18,6 +18,15 @@ test('near days have names, and all others a date', () => {
 test('a reminder counts as missed after a few minutes', () => {
   expect(isMissed(reminder, now)).toBe(false)
   expect(isMissed({ ...reminder, at: '2026-12-26T14:20:00' }, now)).toBe(true)
+})
+
+test('a reminder is a timer in its last hour, and never counts below zero', () => {
+  const soon = { ...reminder, rang: false }
+  expect(secondsTo('2026-12-26T14:30:10', now)).toBe(10)
+  expect(secondsTo('2026-12-26T14:29:00', now)).toBe(0)
+  expect(isSoon({ ...soon, at: '2026-12-26T15:29:59' }, now)).toBe(true)
+  expect(isSoon({ ...soon, at: '2026-12-26T15:30:00' }, now)).toBe(false)
+  expect(isSoon({ ...soon, at: '2026-12-26T14:30:10', rang: true }, now)).toBe(false)
 })
 
 test('a repeating reminder says on which days', () => {

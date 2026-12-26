@@ -9,10 +9,15 @@ A voice and text assistant that controls a Windows PC. You can talk or type to i
 | "ક્રોમ ખોલો" | Opens Chrome |
 | "मेरी बैटरी कितनी है?" | Checks and tells you |
 | "Find my resume in Documents" | Searches your files |
-| "Play some lo-fi on YouTube" | Opens a matching video |
+| "Play some lo-fi on YouTube" | Plays a matching video, in the YouTube tab that is already open |
+| "Go back", "scroll down", "close this tab" | Does it in the browser window you used last |
+| "Make the screen a bit darker" | Lowers the brightness a little |
+| "Why is my laptop so slow?" | Looks at the processor, the memory and the biggest apps |
 | "What does this page say?" | Reads the window you are using |
 | "યાદ રાખજે કે મારી ગાડી ત્રીજા માળે છે" | Remembers where you parked, until you tell it to forget |
 | "मुझे बीस मिनट में चाय याद दिलाना" | Reminds you about the tea in 20 minutes |
+| "Set a timer for 10 seconds" | Says "Your 10 seconds are up", and shows the time running down |
+| "Pause it", "the next one", "make it 20 instead" | Knows what you were just talking about |
 | "Good night" | Does everything you wrote down for "good night" |
 | "Delete old-notes.txt" | **Asks first**, then moves it to the Recycle Bin |
 
@@ -42,7 +47,7 @@ RT needs at least one AI. Open **Settings** and set up any of these. RT tries th
 | Groq | A key from [console.groq.com](https://console.groq.com). Has a free tier |
 | Grok | A key from [console.x.ai](https://console.x.ai) |
 | Ollama | [Ollama](https://ollama.com) with a model. RT was tried with `ollama pull llama3.2:3b`. Free and private, but slow without a graphics card. This small model handles simple commands, but often gets notes, reminders and routines wrong |
-| Claude Code | [Claude Code](https://code.claude.com), installed and signed in by you. Off until you turn it on |
+| Claude Code | [Claude Code](https://code.claude.com), installed and signed in by you. Off until you turn it on. RT asks it for the model Sonnet, which speaks better Gujarati than the smaller Haiku and uses more of your plan |
 
 Listening needs no key. RT turns your speech into text on your own PC, with models that were trained on real people from India. Only while these models are still being downloaded, or if they do not work, RT uses Groq or Gemini for that, if you saved a key.
 
@@ -54,14 +59,26 @@ Listening needs no key. RT turns your speech into text on your own PC, with mode
 - Press the microphone button, or **Ctrl + Win + R** in any app, and speak.
 - Or turn on the wake word in Settings, and say "RT, open Chrome". The microphone then stays open, but sound stays on your PC until RT hears its name.
 - **Say "RT on" to just talk.** RT then hears every sentence without its name, until you say "RT off". It works with every wake word you have, such as "Jarvis on" and "Jarvis off". The button with the sound wave does the same. While RT hears everything, the window always shows it.
+- **Interrupt it** while it speaks. After "RT on", or after pressing the button, just start talking: RT falls silent and listens. Otherwise press the button first. Saying its name also works, but RT often misses that while it speaks itself. RT takes its own voice out of what the microphone hears, so this should also work with loudspeakers, but it works best with headphones. In the first three seconds of its voice after a start, talking does not interrupt it yet, because it is still learning how your room sounds.
 - **Say "RT stop"** to stop what it is doing. In an open conversation, "stop" is enough. It also cancels a shutdown that is counting down.
 - **Mix languages** as you do every day. RT answers in the language of your question, and says "machine" and "battery" instead of the pure Hindi or Gujarati word.
 - You can also type other wake words in English letters, or record any word in your own voice, in any language. Short words such as "go" work too. You say it three times, and sometimes once more.
 - RT sometimes wakes by mistake, or misses a call. If that happens often, record the wake word in your own voice, in the room where you use it.
 
-**Choose a voice** in Settings, and press play to hear each one. Ava, Emma, Andrew and Brian sound most like people in a conversation. Swara and Madhur are from India, with a real Gujarati speaker for Gujarati. In Hindi and Gujarati, RT speaks of itself as a woman or a man to match.
+**Choose a voice** in Settings, and press play to hear each one. In Hindi and Gujarati, RT speaks of itself as a woman or a man to match.
+
+- **For Hindi and Gujarati, try Priya, Ritu, Ratan and Shubh.** They were made for Indian languages, also mixed with English. They come from [Sarvam](https://www.sarvam.ai/), a company in India, and need your own key: make an account at [indus.sarvam.ai](https://indus.sarvam.ai/key-management), copy the key, and save it in Settings. On 2026-12-27 a new account got credits worth 100 rupees, which is enough for about 500 short replies. Sarvam may use the text of the replies to improve its AI, unless you opt out there. When the credits are used up or Sarvam does not answer, RT goes on with a Microsoft voice and tells you.
+- **Without a key** there are Microsoft's voices. Ava, Emma, Andrew and Brian were made for conversations, but not for Gujarati. Swara and Madhur are from India, with a real Gujarati speaker for Gujarati.
 
 ![The voice settings: language, spoken replies and wake words](ui/screenshots/settings-2-voice.jpg)
+
+## Your conversation
+
+- **One stage in the middle** shows the present exchange: your words on its edge, and RT's answer in large letters. While RT listens, thinks or works, you see that in the same place.
+- **"3 earlier"** opens everything before it, with times. **"Ideas"** shows examples of what you can say.
+- **RT remembers what you were talking about,** so "the second one", "louder" or "do it again tomorrow" work without repeating yourself. It knows your last ten requests, until you close it. It never keeps the text of web pages, files and windows it read.
+
+![RT answers in the middle of the window](ui/screenshots/full-5-speaking.jpg)
 
 ## Guide it
 
@@ -72,7 +89,7 @@ Some tasks have more than one way: two Google accounts, three files called "repo
 ## Let it remember and remind you
 
 - **Notes:** say "Remember that my sister's birthday is on 4 May". The AI is told to keep only what you ask for, and the Notebook shows every note.
-- **Reminders:** once, daily, on weekdays or weekly. RT comes forward, plays a sound and says them. They ring only while RT is open. What you missed rings when it opens again, and RT can open by itself when Windows starts.
+- **Reminders and timers:** in seconds, minutes, or at a time of day, once, daily, on weekdays or weekly. In the last hour, a ring and digits count down. When the time is up, RT comes forward, plays a sound and says them. They ring only while RT is open. What you missed rings when it opens again, and RT can open by itself when Windows starts.
 - **Routines:** give several steps one name, such as "Good night: mute the sound, then lock the PC". Start one by saying its name, typing it, or with one click.
 
 ![Reminders that rang while RT was closed](ui/screenshots/full-9-reminder.jpg)
@@ -106,10 +123,11 @@ The button with two arrows at the top right makes the window small. It then stay
 
 ## Safety
 
-An assistant that controls a PC needs strict limits. The AI can only ask for one of 43 actions, and RT's own code decides what happens:
+An assistant that controls a PC needs strict limits. The AI can only ask for one of 46 actions, and RT's own code decides what happens:
 
 - **It asks first** before deleting files, closing apps, running commands, clicking or typing in other windows, or shutting down. No answer means no.
-- **You can answer by voice,** as long as spoken replies are on. RT says what it wants to do, and you say "yes, do it", "हाँ, कर दो" or "હા, કરી દો". A single "yes" is not enough, because it is said too easily. A "no" always is. If there is more to know than RT can say, it asks you to look at the screen. Never tell RT a password or a PIN. It never needs one.
+- **You can answer by voice,** as long as spoken replies are on. RT says what it wants to do, and you say "yes, do it", "हाँ, कर दो" or "હા, કરી દો". After a single "yes" RT asks "Really?", because it is said too easily. A "no" is enough at once, and then RT does not ask again. If you change your mind later, say "I give you permission, do it". If there is more to know than RT can say, it asks you to look at the screen. Never tell RT a password or a PIN. It never needs one.
+- **One yes can cover a whole task.** When RT fills in a search or clicks through a website, it asks once for that website and then goes on. It still asks before every button such as Send, Buy, Delete or Sign in.
 - **The question shows the real target.** For a click, that is the window, app, website and button as Windows reports them, and the text beside the button. If any of it changes before you say yes, RT does nothing. Only a clock or the number of unread messages may differ.
 - **It distrusts what it reads.** After RT reads a web page, file or window, it asks before every action that changes something. Only harmless ones, such as volume and arranging windows, never ask.
 - **It says plainly what it cannot do.** You hear "I cannot do this", with the reason, in your language. The window marks that answer. If a rule stopped an action and the AI does not mention it, RT adds that itself.
@@ -117,7 +135,7 @@ An assistant that controls a PC needs strict limits. The AI can only ask for one
 - **RT cannot approve its own requests.** It never clicks or types in its own window.
 - **Nothing happens behind your back.** A reminder only speaks. It never starts an action.
 
-Your requests, and whatever RT reads for them, go to the AI that answers. If it fails, the next one you set up gets them. Spoken replies use Microsoft's online voices. [What leaves the PC](docs/PLAN.md#what-leaves-the-pc) lists everything and how to turn it off.
+Your requests, and whatever RT reads for them, go to the AI that answers. If it fails, the next one you set up gets them. Spoken replies use the online service of the voice you chose. [What leaves the PC](docs/PLAN.md#what-leaves-the-pc) lists everything and how to turn it off.
 
 ## For developers
 
@@ -196,6 +214,6 @@ RT was built with AI coding agents. Their roles are in `.claude/agents/`, and th
 
 RT is free to use, change and share under the [MIT licence](LICENSE).
 
-The parts it builds on keep their own licences. Those shown in the window, such as the Anek fonts, are listed in [ui/public/licences](ui/public/licences). The Python libraries are installed separately, and all of them allow this use. Most have licences like MIT. Three are stricter about changes to their own code: `edge-tts` (LGPL 3.0), `certifi` and `tqdm` (MPL 2.0). `av`, which the speech recognition uses, brings the video libraries x264 and x265 (GPL). Check these licences if you ever offer RT and its libraries together in one download.
+The parts it builds on keep their own licences. Those shown in the window, such as the Anek fonts, are listed in [ui/public/licences](ui/public/licences). The Python libraries are installed separately, and all of them allow this use. Most have licences like MIT or Apache 2.0. Three are stricter about changes to their own code: `edge-tts` (LGPL 3.0), `certifi` and `tqdm` (MPL 2.0). `av`, which the speech recognition uses, brings the video libraries x264 and x265 (GPL). Check these licences if you ever offer RT and its libraries together in one download.
 
 RT downloads its speech models separately: [IndicConformer](https://huggingface.co/ai4bharat/indic-conformer-600m-multilingual) by AI4Bharat (MIT) for Hindi and Gujarati, [FastConformer](https://huggingface.co/nvidia/stt_en_fastconformer_hybrid_large_pc) by NVIDIA ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) for English, and [Vosk](https://alphacephei.com/vosk/models) (Apache 2.0) and [Whisper](https://huggingface.co/Systran/faster-whisper-base) (MIT) for the wake word. The first two are smaller copies made by others, see [rt/voice/models.py](rt/voice/models.py).

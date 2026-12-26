@@ -57,6 +57,7 @@ const resize = (small: boolean) =>
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }) // jsdom has none, because it has no layout.
   vi.useFakeTimers()
   sent = []
   query.matches = false
@@ -174,6 +175,34 @@ test('while RT asks, the window warns about secrets and still shows that RT hear
   expect(document.querySelector('[aria-label="Open conversation"]')).not.toBeNull()
   ask('b', false)
   expect(document.body.textContent).not.toContain('Never tell it a password')
+})
+
+test('a question comes to the front, also when the user is looking at another tab', () => {
+  act(() => root.render(<App demo={false} start={start} />))
+  act(() => core.onConnection('open', null))
+  act(() => core.onEvent({ type: 'state', state: 'thinking' }))
+  const talk = () => document.querySelector('main')!.classList.contains('flex')
+  act(() => document.querySelector<HTMLElement>('[data-tab-of=day]')!.click())
+  expect(talk()).toBe(false)
+  act(() => core.onEvent({ type: 'choice', id: 'w', question: 'Which?', choices: ['Home'], outside_text: false, expires_in: 180 }))
+  expect(talk()).toBe(true)
+})
+
+test('typed words are marked as typed, and later spoken ones are not', () => {
+  act(() => root.render(<App demo={false} start={start} />))
+  act(() => core.onConnection('open', null))
+  const box = document.querySelector('textarea')!
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, 'Open Chrome ')
+    box.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  click('Send')
+  expect(sent).toEqual([{ type: 'text', text: 'Open Chrome' }])
+  const heard = () => act(() => core.onEvent({ type: 'message', role: 'user', text: 'Open Chrome' }))
+  heard()
+  expect(document.body.textContent).toContain('You typed: Open Chrome')
+  heard()
+  expect(document.body.textContent).toContain('You said: Open Chrome')
 })
 
 test('typed words answer the question, and the text box says so', () => {

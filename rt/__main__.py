@@ -47,6 +47,8 @@ NO_VOICE = "RT was started without voice. Restart it without --text-only to talk
 class NoVoice:
     """Stands in for the voice and microphone when RT runs with --text-only."""
 
+    paused = False
+
     def __init__(self, app: App) -> None:
         """Keep the app, to explain why the microphone button does nothing."""
         self._app = app
@@ -59,6 +61,13 @@ class NoVoice:
 
     def stop(self) -> None:
         """Do nothing, because nothing is playing or listening."""
+
+    def pause(self) -> None:
+        """Do nothing, because RT is not speaking."""
+
+    def resume(self) -> bool:
+        """Do nothing, because RT is not speaking."""
+        return False
 
     def talk(self, on: bool) -> None:
         """Do nothing, because not_ready() has already explained it."""
@@ -85,7 +94,7 @@ def make_voice(app: App, hub: Hub, settings: Settings):
 
     def on_loop(make_coroutine):
         """Wrap a coroutine function so the sound threads can call it safely."""
-        return lambda *args: asyncio.run_coroutine_threadsafe(make_coroutine(*args), loop)
+        return lambda *args, **more: asyncio.run_coroutine_threadsafe(make_coroutine(*args, **more), loop)
 
     async def show_download(model: str, part: float) -> None:
         """Explain once per model why voice is not ready yet, and say when it is."""
@@ -100,7 +109,8 @@ def make_voice(app: App, hub: Hub, settings: Settings):
             await hub.emit(Message(role="rt", text=text))
 
     show_level = on_loop(lambda value: hub.emit(Level(value=value)))
-    speaker = Speaker(show_level, settings)
+    tell = on_loop(lambda text: hub.emit(Error(text=text)))
+    speaker = Speaker(show_level, settings, tell)
     listener = Listener(
         on_wake=on_loop(app.on_wake),
         on_text=on_loop(app.on_speech),

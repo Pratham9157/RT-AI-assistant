@@ -34,8 +34,17 @@ export type ActionCard = Omit<Action, 'status'> & { status: Action['status'] | '
 /** An open question. `deadline` is on the performance.now() clock, which cannot jump. */
 export type Question = Approval & { deadline: number }
 
-/** A line of conversation, numbered so React can tell lines apart. */
-export type Line = Message & { key: number }
+/**
+ * A line of conversation, numbered so React can tell lines apart. `at` is when it came, on the
+ * performance.now() clock. `typed` is true for words from this window's text box, and not for spoken ones.
+ */
+export type Line = Message & { key: number; at: number; typed: boolean }
+/** What the user said and what RT answered. RT can also say something without being asked. */
+export interface Exchange {
+  key: number
+  asked?: Line
+  answer?: Line // Missing while RT works on it, and for good if RT was stopped.
+}
 /** A problem the user has not closed yet. */
 export type Problem = { key: number; text: string }
 /** Something for the screen reader to say. */
@@ -53,6 +62,7 @@ export interface WindowState {
   retryAt: number | null // When the next connection attempt happens.
   rt: RtState
   lines: Line[]
+  typed: string // The text that this window sent last, until the core shows it as a line.
   actions: ActionCard[]
   questions: Question[]
   choice: Choice | null // There is only one at a time, because the request waits for the answer.
@@ -75,6 +85,7 @@ export interface WindowState {
 export type Input =
   | { kind: 'event'; event: Exclude<RtEvent, Level>; now: number }
   | { kind: 'connection'; connection: Connection; retryAt: number | null }
+  | { kind: 'typed'; text: string }
   | { kind: 'answered'; id: string }
   | { kind: 'dismiss'; key: number }
   | { kind: 'edited'; edits: Edits }
@@ -87,6 +98,7 @@ export const START: WindowState = {
   retryAt: null,
   rt: 'idle',
   lines: [],
+  typed: '',
   actions: [],
   questions: [],
   choice: null,
@@ -143,6 +155,18 @@ export function newestAction({ actions, since }: Pick<WindowState, 'actions' | '
   return newest && newest.key >= since ? newest : null
 }
 
+/** Put the lines together in pairs: what was asked, and the answer to it. */
+export function exchangesOf(lines: Line[]): Exchange[] {
+  const all: Exchange[] = []
+  for (const line of lines) {
+    const last = all.at(-1)
+    if (line.role === 'user') all.push({ key: line.key, asked: line })
+    else if (last?.asked && !last.answer) last.answer = line
+    else all.push({ key: line.key, answer: line })
+  }
+  return all
+}
+
 /** Add something for the screen reader to say. */
 function announce(state: WindowState, text: string): WindowState {
   return {
@@ -180,6 +204,8 @@ export function reduce(state: WindowState, input: Input): WindowState {
       // Announce the loss once, not on every failed retry.
       return state.connection === 'open' ? announce(cut, 'Disconnected from RT.') : cut
     }
+    case 'typed':
+      return { ...state, typed: input.text }
     case 'answered':
       // Hide the question at once. The action card then shows what the core really did.
       return { ...state, questions: state.questions.filter((q) => q.id !== input.id) }
@@ -212,8 +238,9 @@ function applyEvent(state: WindowState, event: Exclude<RtEvent, Level>, now: num
       return announce({ ...next, calls: state.calls + 1 }, 'Listening')
     }
     case 'message': {
-      const lines = [...state.lines, { ...event, key: state.nextKey }].slice(-MAX_LINES)
-      const next = { ...state, lines, nextKey: state.nextKey + 1 }
+      const typed = event.role === 'user' && event.text === state.typed
+      const lines = [...state.lines, { ...event, key: state.nextKey, at: now, typed }].slice(-MAX_LINES)
+      const next = { ...state, lines, typed: typed ? '' : state.typed, nextKey: state.nextKey + 1 }
       return event.role === 'rt' ? announce(next, event.text) : next
     }
     case 'action': {

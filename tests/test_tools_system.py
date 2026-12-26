@@ -100,10 +100,47 @@ WINDOWS = [
     [("chrome", "Google Chrome"), ("WORD", "Word"), ("notepad", "Notepad"), ("crome", "Google Chrome"),
      ("whats app", "WhatsApp"), ("calculater", "Calculator"), ("paint", "Paint")],
 )  # fmt: skip
-def test_open_app_finds_the_right_app(said, opened, pc):
+def test_open_app_finds_the_right_app(said, opened, pc, monkeypatch):
     """Exact names win, and small spelling mistakes still work."""
-    assert system.open_app(said) == f"Opened {opened}."
+    monkeypatch.setattr(system, "_windows", lambda: [])
+    assert system.open_app(said).startswith(f"Started {opened}, but")  # No window appears here.
     assert pc.calls == [("startfile", f"shell:AppsFolder\\id-{opened}")]
+
+
+def started(pc):
+    """List the apps that were started."""
+    return [call for call in pc.calls if call[0] == "startfile"]
+
+
+def test_open_app_shows_the_window_that_is_there(pc):
+    """Otherwise "open Chrome" gives one more window each time. Notepad's window was minimised."""
+    pc.answers["GetForegroundWindow"] = 3
+    assert "already open" in system.open_app("notepad")
+    assert started(pc) == [] and ("ShowWindowAsync", 3, 9) in pc.calls
+
+
+def test_open_app_does_not_take_a_web_page_for_the_app(pc, monkeypatch):
+    """ "How to use Notepad" in the browser is not Notepad."""
+    monkeypatch.setattr(system, "_windows", lambda: WINDOWS[:1])
+    assert system.open_app("notepad").startswith("Started Notepad")
+    assert len(started(pc)) == 1
+
+
+def test_open_app_starts_it_if_its_window_cannot_be_shown(pc):
+    """A new window is better than nothing."""
+    pc.answers["GetForegroundWindow"] = 999
+    system.open_app("notepad")
+    assert len(started(pc)) == 1
+
+
+def test_open_app_waits_for_the_new_window(pc, monkeypatch):
+    """The next step may be to type there. The new window also comes to the front."""
+    new = Window(9, "Untitled - Notepad", "Notepad", False)
+    monkeypatch.setattr(system, "_windows", lambda: WINDOWS + [new] * bool(started(pc)))
+    in_front = []
+    monkeypatch.setattr(system, "bring_to_front", lambda window: in_front.append(window.handle))
+    assert system.open_app("notepad", new_window=True) == "Opened Notepad."
+    assert len(started(pc)) == 1 and in_front == [9]
 
 
 @pytest.mark.parametrize(
@@ -307,6 +344,32 @@ def test_brightness(monkeypatch):
         system.set_brightness(40)
 
 
+def test_changing_the_brightness(monkeypatch):
+    """ "A bit darker" starts from the present level, stays between 0 and 100, and tells the new one."""
+    level = {"now": 50}
+    monkeypatch.setattr(system, "_brightness", lambda: level["now"])
+    monkeypatch.setattr(
+        system, "set_brightness", lambda percent: level.update(now=percent) or f"now {percent}"
+    )
+    assert system.change_brightness(-20) == "now 30"
+    assert system.change_brightness(-90) == "now 0"
+    assert system.change_brightness(100) == "now 100"
+
+
+@pytest.mark.parametrize("problem", [None, system.comtypes.COMError(-1, "not supported", None)])
+def test_changing_the_brightness_of_another_screen(monkeypatch, problem):
+    """A PC without a built-in screen has no level, or Windows reports an error. Both get a clear message."""
+
+    def level():
+        """Act as such a PC."""
+        if problem:
+            raise problem
+
+    monkeypatch.setattr(system, "_brightness", level)
+    with pytest.raises(RuntimeError, match="does not let"):
+        system.change_brightness(20)
+
+
 def test_media_keys(pc):
     """Each key is pressed and released."""
     system.media_control("next")
@@ -332,6 +395,35 @@ def test_status_works_without_a_battery(monkeypatch):
     monkeypatch.setattr(psutil, "cpu_percent", lambda interval: 12.0)
     status = system.system_status()
     assert "Battery: none" in status and "Processor: 12%" in status and "Disk:" in status
+
+
+def test_status_names_the_apps_that_use_the_most_memory(monkeypatch):
+    """For "my laptop is slow". Parts of one app count together, and a protected program is left out."""
+    megabyte = 1024**2
+
+    def program(name, size, owner="me", problem=None):
+        """Make one running program."""
+
+        def used():
+            """Tell its memory, unless Windows protects it or it has just ended."""
+            if problem:
+                raise problem
+            return SimpleNamespace(rss=size * megabyte)
+
+        return SimpleNamespace(username=lambda: owner, name=lambda: name, memory_info=used)
+
+    programs = [
+        program("chrome.exe", 1500), program("Code.exe", 900), program("chrome.exe", 1572),
+        program("small.exe", 5), program("WINWORD.EXE", 300), program("service.exe", 9000, owner="SYSTEM"),
+        program("secret.exe", 9000, problem=psutil.AccessDenied(1)),
+        program("gone.exe", 9000, problem=psutil.NoSuchProcess(2)),
+    ]  # fmt: skip
+    monkeypatch.setattr(system.psutil, "Process", lambda: programs[0])
+    monkeypatch.setattr(system.psutil, "process_iter", lambda: programs)
+    monkeypatch.setattr(system.psutil, "boot_time", lambda: time.time() - 3 * 86_400 - 5 * 3600 - 60)
+    status = system.system_status()
+    assert "Most memory: chrome 3.0 GB, Code 900 MB, WINWORD 300 MB\n" in status
+    assert "Not restarted for: 3 days and 5 hours" in status
 
 
 # ---------- Power ----------

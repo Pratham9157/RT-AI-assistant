@@ -62,11 +62,13 @@ function useFlights(actions: ActionCard[], line: Line | undefined, handle: RefOb
     }
   }, [actions, handle])
 
-  // What the user typed or said goes from the text box into RT.
-  const asked = line?.role === 'user' ? line.key : 0
+  // What the user typed or said goes from the text box into RT, and RT's answer goes to the stage.
+  const { key, role } = line ?? {}
   useEffect(() => {
-    if (asked) handle.current?.fly({ from: spot('box') })
-  }, [asked, handle])
+    if (!key) return
+    if (role === 'user') handle.current?.fly({ from: spot('box') })
+    else handle.current?.fly({ to: spot('answer'), landed: () => lightUp(spot('answer')) })
+  }, [key, role, handle])
 }
 
 interface OrbProps {
@@ -108,7 +110,13 @@ export function Orb({ look, shape, actions, line, colours, layout, handle }: Orb
 
   useEffect(() => handle.current?.recolour(), [colours, ready, handle])
   useEffect(() => handle.current?.show(look, shown), [look, shown, ready, handle])
-  useEffect(() => handle.current?.refresh(), [layout, handle])
+  // A still picture must also follow its space, for example when a longer answer leaves less of it.
+  useEffect(() => {
+    const watcher = new ResizeObserver(() => handle.current?.refresh())
+    const space = slot()
+    if (space) watcher.observe(space) // It reports once at the start, too.
+    return () => watcher.disconnect()
+  }, [layout, handle])
   useFlights(actions, line, handle)
 
   return (

@@ -7,7 +7,6 @@
  */
 import { MotionConfig } from 'motion/react'
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type SyntheticEvent } from 'react'
-import { StatusMark } from './components/Actions'
 import { AiPicker } from './components/AiPicker'
 import { Approval } from './components/Approval'
 import { Choose } from './components/Choose'
@@ -16,40 +15,40 @@ import { CommandBar } from './components/CommandBar'
 import { ControlsSide } from './components/ControlsSide'
 import { Conversation } from './components/Conversation'
 import { Dock } from './components/Dock'
-import { Examples } from './components/Examples'
 import { groupsFor } from './components/Groups'
 import { MyDay } from './components/MyDay'
 import { NotebookScreen } from './components/NotebookScreen'
 import { Orbit } from './components/Orbit'
 import { Ringing } from './components/Ringing'
 import { SettingsScreen } from './components/SettingsScreen'
-import { Announcer, ConnectionNotice, Detail, detailOf, Problems, ProviderNote, StateLabel, StateWord } from './components/Status'
+import { Announcer, ConnectionNotice, Problems, ProviderNote, StateLabel, StateWord } from './components/Status'
 import { Talk } from './components/Talk'
 import { Tabs, type Tab } from './components/Tabs'
 import { useStill } from './components/useStill'
 import type { Link, Listener } from './connection'
-import { titleOf } from './describe'
 import type { ClientMessage } from './events'
 import { LargerIcon, NotebookIcon, SettingsIcon, SmallerIcon } from './icons'
 import type { Look } from './orb/engine'
 import { Orb, type OrbHandle } from './orb/Orb'
 import { sameWords } from './settings'
 import { shapeOf } from './shapes'
-import { newestAction, reduce, ringingOf, settingsNow, START, STATUS_WORDS, type Edits, type WindowState } from './state'
+import { newestAction, reduce, ringingOf, settingsNow, START, type Edits, type WindowState } from './state'
 import { LANG, scriptOf } from './text'
 import { clockOf } from './time'
 
 /** The same rule as the `compact` variant in style.css. */
 const COMPACT = matchMedia('(max-width: 559px), (max-height: 479px)')
+/** A window so low that a question with its choices would not fit on the stage. */
+const LOW = matchMedia('(max-height: 639px)')
 
-/** True while the window is small. Hidden parts are then left out of the page completely. */
-function useCompact(): boolean {
+/** True while the window has such a size. Hidden parts are then left out of the page completely. */
+function useSize(rule: MediaQueryList): boolean {
   return useSyncExternalStore(
     (changed) => {
-      COMPACT.addEventListener('change', changed)
-      return () => COMPACT.removeEventListener('change', changed)
+      rule.addEventListener('change', changed)
+      return () => rule.removeEventListener('change', changed)
     },
-    () => COMPACT.matches,
+    () => rule.matches,
   )
 }
 
@@ -95,8 +94,9 @@ export function App({ demo, start }: AppProps) {
   const title = useRef<HTMLHeadingElement>(null) // Of the screen on top, if there is one.
   const page = useRef<HTMLDivElement>(null) // Everything that is not a screen or a question.
   const meter = useRef<HTMLProgressElement>(null)
-  const wave = useRef<HTMLSpanElement>(null) // The lines of an open conversation.
-  const compact = useCompact()
+  const stage = useRef<HTMLElement>(null) // What RT and the user said, see Conversation.tsx.
+  const compact = useSize(COMPACT)
+  const low = useSize(LOW)
 
   // Connect once, and disconnect when the window closes.
   useEffect(() => {
@@ -106,7 +106,7 @@ export function App({ demo, start }: AppProps) {
         if (event.type !== 'level') return dispatch({ kind: 'event', event, now: performance.now() })
         orb.current?.hear(event.value)
         if (meter.current) meter.current.value = event.value
-        wave.current?.style.setProperty('--level', String(event.value))
+        for (const each of document.querySelectorAll<HTMLElement>('[data-loud]')) each.style.setProperty('--level', String(event.value))
       },
       onConnection: (connection, retryAt) => dispatch({ kind: 'connection', connection, retryAt }),
     })
@@ -129,10 +129,14 @@ export function App({ demo, start }: AppProps) {
   const busy = state.rt !== 'idle'
   useEffect(() => {
     if (busy) setTab('talk')
-  }, [busy])
+  }, [busy, state.choice?.id])
 
-  /** Send a message to the core. */
-  const send = (message: ClientMessage) => link.current?.send(message) ?? false
+  /** Send a message to the core. Returns false if that was not possible. */
+  function send(message: ClientMessage): boolean {
+    const sent = link.current?.send(message) ?? false
+    if (sent && message.type === 'text') dispatch({ kind: 'typed', text: message.text })
+    return sent
+  }
 
   /** Send the typed text, and keep it in the box if sending failed. */
   function sendText(): void {
@@ -192,15 +196,32 @@ export function App({ demo, start }: AppProps) {
       send={send}
     />
   )
+  // On the stage, where RT's answers stand. A small or low window has more room for it above the text box.
+  const staged = !compact && !low && !screenOpen
   const choice = state.choice && (
     <Choose
       key={state.choice.id}
       choice={state.choice}
+      stage={staged ? stage : undefined}
       listening={state.rt === 'listening' || state.talking}
       onChoose={(text) => {
         send({ type: 'choose', id: state.choice!.id, text })
         ;(screenOpen ? title : box).current?.focus() // The clicked button disappears.
       }}
+    />
+  )
+  // A question above the text box needs the room of the stage.
+  const conversation = (staged || !state.choice) && (
+    <Conversation
+      lines={state.lines}
+      rt={state.rt}
+      talking={state.talking}
+      action={action}
+      ringing={ringing.length > 0}
+      choice={staged && choice}
+      state={compact && <StateWord look={look} state={state} />}
+      stage={stage}
+      onTry={tryExample}
     />
   )
   // The window comes forward by itself when a reminder rings, RT hears its name or asks something. A click
@@ -318,10 +339,12 @@ export function App({ demo, start }: AppProps) {
         <div className="min-h-0 roomy:col-start-2">{!screenOpen && reminders}</div>
 
         {compact ? (
-          <main className="flex min-h-0 flex-col overflow-clip">
+          // A wide window that is low has three columns as well, and this belongs into the middle one.
+          <main className="flex min-h-0 flex-col overflow-clip [container-type:size] roomy:col-start-2 roomy:row-start-3">
             <div data-orb-slot aria-hidden className="min-h-0 flex-1" />
-            <StateLabel look={look} state={state} />
-            <Newest look={look} state={state} />
+            {/* Once something was said, the state stands on the stage. A question says for itself what RT needs. */}
+            {state.lines.length === 0 && !state.choice && <StateLabel look={look} state={state} />}
+            {conversation}
           </main>
         ) : (
           <>
@@ -344,17 +367,14 @@ export function App({ demo, start }: AppProps) {
               />
             </aside>
             <main
-              className={`min-h-0 flex-col items-center transition-opacity duration-300 roomy:col-start-2 roomy:row-start-3 roomy:flex ${dimmed} ${tab === 'talk' ? 'flex' : 'hidden'}`}
+              className={`min-h-0 flex-col items-center transition-opacity duration-300 [container-type:size] roomy:col-start-2 roomy:row-start-3 roomy:flex ${dimmed} ${tab === 'talk' ? 'flex' : 'hidden'}`}
             >
               <div data-orb-slot className="relative min-h-0 w-full flex-1">
                 {look === 'idle' && state.lines.length === 0 && !screenOpen && (
                   <Orbit word={shown?.settings.wake_word_enabled ? wakeWord : undefined} />
                 )}
               </div>
-              <Detail look={look} state={state} />
-              <Conversation lines={state.lines} room={`${ringing.length}/${state.choice?.id}/${state.talking}`} />
-              {/* Not while RT asks something, because an example is no answer to it. */}
-              {ringing.length === 0 && !state.choice && <Examples onTry={tryExample} />}
+              {conversation}
             </main>
             <aside
               {...guarded}
@@ -377,13 +397,12 @@ export function App({ demo, start }: AppProps) {
           className={`relative z-10 mx-auto flex w-full max-w-2xl flex-col gap-2 pt-2 transition-opacity duration-300 roomy:col-start-2 roomy:row-start-4 ${dimmed}`}
         >
           {!screenOpen && notices}
-          {!screenOpen && choice}
+          {!staged && !screenOpen && choice}
           <Talk
             on={state.talking}
             choosing={state.choice !== null}
             word={wakeWord}
             connected={connected}
-            wave={wave}
             onEnd={() => send({ type: 'talk', on: false })}
           />
           {!compact && state.provider?.note && (
@@ -466,32 +485,5 @@ export function App({ demo, start }: AppProps) {
       )}
       {!question && !screenOpen && announcer}
     </MotionConfig>
-  )
-}
-
-/** In a small window: the running action, a note about the state, or the newest line. */
-function Newest({ look, state }: { look: Look; state: WindowState }) {
-  const line = state.lines.at(-1)
-  const action = state.actions.at(-1)
-  if (action && state.rt === 'acting') {
-    return (
-      <p className="flex h-10 items-center justify-center gap-2 pb-4 text-sm">
-        <StatusMark status={action.status} />
-        <span className="truncate">{titleOf(action.tool, action.args)}</span>
-        <span className="shrink-0 text-quiet">{STATUS_WORDS[action.status]}</span>
-      </p>
-    )
-  }
-  const note = detailOf(look, state)
-  if (note) return <p className="h-10 text-center text-sm text-quiet">{note}</p>
-  return (
-    // Long replies scroll inside this fixed space, so RT keeps its size.
-    <p
-      tabIndex={line ? 0 : undefined}
-      lang={line && LANG[scriptOf(line.text)]}
-      className="h-10 overflow-y-auto text-center text-sm leading-5 wrap-anywhere"
-    >
-      {line?.text}
-    </p>
   )
 }

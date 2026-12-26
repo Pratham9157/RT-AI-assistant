@@ -91,6 +91,9 @@ const OF_TOOL: Record<string, Drawing> = {
   change_volume: 'speaker',
   mute: 'silent',
   set_brightness: 'sun',
+  change_brightness: 'sun',
+  browser: 'globe',
+  close_tab: 'globe',
   media_control: 'play',
   take_screenshot: 'camera',
   system_status: 'pc',
@@ -180,7 +183,7 @@ export function shapeOf({ look, word, time, asked, choosing, newest, cannot, scr
 /** The part of the window that shows the effect of an action. The grains fly there when it is done. */
 export function spotOf(tool: string): string {
   if (['set_volume', 'change_volume', 'mute', 'media_control'].includes(tool)) return 'sound'
-  if (tool === 'set_brightness') return 'light'
+  if (tool === 'set_brightness' || tool === 'change_brightness') return 'light'
   if (/reminder/.test(tool)) return 'reminders'
   if (tool === 'remember' || tool === 'forget') return 'notes'
   return 'did'

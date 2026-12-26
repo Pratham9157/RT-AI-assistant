@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 from typing import get_args
 
-from rt.config import ProviderName, set_key
+from rt.config import KeyOwner, set_key
 
 ICON = Path(__file__).parent / "icon.ico"
 # Windows uses this name to see that the shortcut and the window belong together. Without it, "Pin to
@@ -87,7 +87,7 @@ def starts_with_windows() -> bool:
 
 def forget_keys() -> None:
     """Delete every API key that RT saved."""
-    for provider in get_args(ProviderName):
+    for provider in get_args(KeyOwner):
         set_key(provider, "")
 
 

@@ -19,6 +19,7 @@ const question: Question = {
   tool: 'delete_file',
   args: { path: 'C:\\a\u202Egnp.exe', html: '<img src=x onerror=alert(1)>', count: 3, none: '' },
   reason: 'risky',
+  whole_task: false,
   expires_in: 30,
   deadline: 0,
 }
@@ -71,6 +72,18 @@ test('the question about a note says that the yes lasts', () => {
   expect(document.querySelector('#ask-reason')!.textContent).not.toContain('from now on')
   ask({ id: 'q3', tool: 'remember', args: { text: 'x' }, reason: 'overheard' })
   expect(document.querySelector('#ask-reason')!.textContent).toContain('check that this came from you')
+})
+
+test('a yes for the whole task says so, in the part that never scrolls away', () => {
+  const about = () => document.querySelector('[role=alertdialog]')!.getAttribute('aria-describedby')
+  ask()
+  expect(document.body.textContent).not.toContain('whole task')
+  expect(about()).toBe('ask-reason ask-exact')
+  ask({ id: 'q2', whole_task: true })
+  const words = document.querySelector('#ask-whole')!
+  expect(words.textContent).toMatch(/next clicks and typing in this window.*asks again before it sends, pays or deletes/)
+  expect(words.closest('[role=region]')).toBeNull() // The scrolling part.
+  expect(about()).toContain('ask-whole')
 })
 
 test('the exact action and arguments are shown as text, with hidden characters marked', () => {

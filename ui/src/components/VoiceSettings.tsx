@@ -7,9 +7,10 @@ import { useEffect, useId, useRef, useState, type ReactNode, type RefObject, typ
 import type { Recording, Settings, SettingsShown, VoiceName } from '../events'
 import { AlertIcon, DoneIcon, FailedIcon, HearIcon } from '../icons'
 import { MOST_WORDS, wordProblem } from '../settings'
-import type { Edits } from '../state'
+import type { Edits, Problem } from '../state'
 import { LANG, scriptOf } from '../text'
 import { BUTTON, CARD, Choice, FIELD, Switch } from './controls'
+import { KeyField, type KeyProvider } from './KeyField'
 
 // Each language is shown with its first letter.
 const LANGUAGES: { value: Settings['language']; name: string; own?: string; letters: ReactNode }[] = [
@@ -29,10 +30,22 @@ const LANGUAGES: { value: Settings['language']; name: string; own?: string; lett
   { value: 'en', name: 'English', letters: <span className="text-grain-4">A</span> },
 ]
 
-/** The voices in two groups. The words about them say only what is certain. How they sound is for the user to judge. */
-const VOICES: { about: string; voices: { value: VoiceName; name: string; who: string }[] }[] = [
+/** The voices in groups. The words about them say only what is certain. How they sound is for the user to judge. */
+const VOICES: { about: string; sarvam?: true; voices: { value: VoiceName; name: string; who: string }[] }[] = [
   {
-    about: 'Made for conversations. One voice for all three languages, but not made for Gujarati, so listen to that part.',
+    about:
+      'From Sarvam, a company in India. Made for Hindi, Gujarati and Indian English, also mixed in one sentence. They need your own key, and a new account gets some free credits. The text of the replies then goes to Sarvam, which may use it to improve its AI unless you opt out there.',
+    sarvam: true,
+    voices: [
+      { value: 'priya', name: 'Priya', who: 'Woman' },
+      { value: 'ritu', name: 'Ritu', who: 'Woman' },
+      { value: 'ratan', name: 'Ratan', who: 'Man' },
+      { value: 'shubh', name: 'Shubh', who: 'Man' },
+    ],
+  },
+  {
+    about:
+      'From Microsoft, free and without a key. One voice for all three languages, but not made for Gujarati, so listen to that part.',
     voices: [
       { value: 'ava', name: 'Ava', who: 'Woman' },
       { value: 'emma', name: 'Emma', who: 'Woman' },
@@ -41,7 +54,7 @@ const VOICES: { about: string; voices: { value: VoiceName; name: string; who: st
     ],
   },
   {
-    about: 'From India. Another speaker for each language, also a real Gujarati one.',
+    about: 'Also from Microsoft. Another speaker for each language, all from India, also a real Gujarati one.',
     voices: [
       { value: 'swara', name: 'Swara', who: 'Woman' },
       { value: 'madhur', name: 'Madhur', who: 'Man' },
@@ -51,6 +64,8 @@ const VOICES: { about: string; voices: { value: VoiceName; name: string; who: st
 
 interface VoiceSettingsProps {
   shown: SettingsShown
+  problems: Problem[]
+  onKey: (provider: KeyProvider, key: string) => boolean
   recording: Recording | null
   meter: RefObject<HTMLProgressElement | null>
   speaking: boolean // True while RT speaks, also when the user tries a voice.
@@ -64,7 +79,7 @@ interface VoiceSettingsProps {
 
 /** Everything about listening and speaking. */
 export function VoiceSettings(props: VoiceSettingsProps) {
-  const { shown, recording, meter, speaking, onTry, onHush, onEdit, onRecord, onStop, onDelete } = props
+  const { shown, problems, onKey, recording, meter, speaking, onTry, onHush, onEdit, onRecord, onStop, onDelete } = props
   const { settings, recorded_words: recorded, voice } = shown
   const typed = settings.wake_words
   const count = typed.length + recorded.length
@@ -122,7 +137,7 @@ export function VoiceSettings(props: VoiceSettingsProps) {
       <div className="flex flex-col gap-3">
         <Switch
           label="Spoken replies"
-          about="RT reads its replies aloud. Their text goes to Microsoft’s online voices. When this is off, replies only appear on the screen, and you can only allow something with a click."
+          about="RT reads its replies aloud. Their text goes to the online service of the voice you choose. When this is off, replies only appear on the screen, and you can only allow something with a click."
           on={settings.voice_replies}
           onChange={(on) => onEdit({ voice_replies: on })}
         />
@@ -134,10 +149,25 @@ export function VoiceSettings(props: VoiceSettingsProps) {
               ? 'Press play to hear one. In Hindi and Gujarati, RT speaks of itself as a woman or a man to match.'
               : 'Turn on spoken replies to choose a voice.'}
           </p>
-          {VOICES.map(({ about, voices }) => (
+          {VOICES.map(({ about, sarvam, voices }) => (
             <div key={about} className="mt-3">
               <p className="text-sm text-quiet">{about}</p>
-              <div className="mt-1.5 grid grid-cols-2 gap-2 compact:grid-cols-1">
+              {sarvam && (
+                <KeyField
+                  provider="sarvam"
+                  name="Sarvam"
+                  address="indus.sarvam.ai/key-management"
+                  shown={shown}
+                  problems={problems}
+                  onKey={onKey}
+                />
+              )}
+              {/* Without a key these voices could only be replaced by others, so they cannot be chosen yet. */}
+              <fieldset
+                aria-label={about.slice(0, about.indexOf('.'))}
+                disabled={sarvam && !shown.ready.sarvam}
+                className="mt-1.5 grid grid-cols-2 gap-2 compact:grid-cols-1"
+              >
                 {voices.map(({ value, name, who }) => (
                   <Voice
                     key={value}
@@ -156,7 +186,7 @@ export function VoiceSettings(props: VoiceSettingsProps) {
                     }}
                   />
                 ))}
-              </div>
+              </fieldset>
             </div>
           ))}
         </fieldset>

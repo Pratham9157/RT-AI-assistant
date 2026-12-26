@@ -10,13 +10,13 @@ import ipaddress
 import re
 import socket
 import warnings
-import webbrowser
 from typing import Annotated
 from urllib.parse import quote_plus
 
 import httpx
 from pydantic import Field
 
+from rt.tools import browser
 from rt.tools.registry import Risk, tool
 
 MAX_BYTES = 3_000_000  # The most RT downloads from one page.
@@ -27,10 +27,9 @@ READ_LIMIT = 15_000  # Characters taken from one page. The AI gets less: see rt/
 # These IPv6 addresses carry an IPv4 address inside, which could hide a private one.
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
 
-Url = Annotated[
-    str, Field(min_length=1, max_length=2000, description="Address such as 'https://example.com'")
-]
+Url = Annotated[str, Field(min_length=1, max_length=2000, description="e.g. 'https://example.com'")]
 Query = Annotated[str, Field(min_length=1, max_length=300)]
+NewTab = Annotated[bool, Field(description="Only if the user asks for it")]
 
 
 # ---------- Address checks ----------
@@ -137,55 +136,64 @@ def _readable(page: bytes) -> str:
     return trafilatura.extract(page) or ""
 
 
-def _open(url: str) -> None:
-    """Show an address in the user's default browser."""
-    if not webbrowser.open(url):
-        raise RuntimeError("Windows could not open the browser.")
+def _videos(page: bytes) -> list[str]:
+    """List the videos in YouTube's results, without adverts, Shorts and videos that have not begun."""
+    videos = []
+    # YouTube puts its results in the page as data. Normal videos are "videoRenderer", adverts are not.
+    # shortcut: breaks if YouTube renames this, then the search page opens. Fix the name then.
+    for part in page.split(b'"videoRenderer":{"videoId":"')[1:]:
+        number = part[:11]
+        short = b'"/shorts/' + number in part
+        if re.fullmatch(rb"[\w-]{11}", number) and not short and b'"upcomingEventData"' not in part:
+            videos.append(number.decode("ascii"))
+    return videos
 
 
 # ---------- Actions ----------
 
 
-@tool(Risk.CHANGES)
-def search_web(query: Query) -> str:
+@tool(Risk.SAFE)  # The words go only to Google, where no web page can read them.
+def search_web(query: Query, new_tab: NewTab = False) -> str:
     """Show Google search results in the browser. RT does not see the results."""
-    _open(f"https://www.google.com/search?q={quote_plus(query)}")
-    return "The search results are open in the browser."
+    where = browser.show(f"https://www.google.com/search?q={quote_plus(query)}", new_tab)
+    return f"The search results are open {where}."
 
 
 @tool(Risk.CHANGES)
-def open_website(url: Url) -> str:
-    """Open a web address in the browser for the user to see."""
+def open_website(url: Url, new_tab: NewTab = False) -> str:
+    """Open a web address in the browser."""
     address = _web_address(url)
     # Letters from another alphabet can imitate a known name, such as a Russian "а" in "apple.com".
     if not address.host.isascii():
         real = address.raw_host.decode("ascii")
         raise ValueError(f"This name has unusual letters and may be a fake. Its real form is {real}.")
-    _open(str(address))
-    return "Opened in the browser."
+    return f"The website is open {browser.show(str(address), new_tab)}."
 
 
+# After RT read a page, it asks. Otherwise the page could choose a video that says "yes, do it" aloud.
 @tool(Risk.CHANGES)
-async def play_youtube(query: Query) -> str:
-    """Find a song or video on YouTube and play the best match in the browser."""
+async def play_youtube(
+    query: Query,
+    number: Annotated[int, Field(ge=1, le=20, description="2 plays the second result")] = 1,
+    new_tab: NewTab = False,
+) -> str:
+    """Find a song or video on YouTube and play it."""
     results = f"https://www.youtube.com/results?search_query={quote_plus(query)}"
     try:
         _, _, page = await _fetch(httpx.URL(results))
-        # YouTube puts its results in the page as data. Normal videos are "videoRenderer", ads are not.
-        # shortcut: breaks if YouTube renames this, then the search page opens. Fix the pattern then.
-        video = re.search(rb'"videoRenderer":\{"videoId":"([\w-]{11})"', page)
-    except (httpx.HTTPError, OSError, ValueError):
-        video = None
-    if video is None:
-        _open(results)
-        return "Could not pick a video, so the YouTube search results are open instead."
-    _open(f"https://www.youtube.com/watch?v={video[1].decode('ascii')}")
-    return "Playing the first YouTube result in the browser."
+        address = f"https://www.youtube.com/watch?v={_videos(page)[number - 1]}"
+    except (httpx.HTTPError, OSError, ValueError, IndexError):
+        # In a thread, because the browser takes a moment and RT must stay responsive.
+        where = await asyncio.to_thread(browser.show, results, new_tab)
+        return f"Could not pick a video, so the YouTube search results are open instead, {where}."
+    where = await asyncio.to_thread(browser.show, address, new_tab)
+    # Honest, because a browser that was never used for videos can wait for a click first.
+    return f"YouTube result {number} is open {where}. It normally starts playing by itself."
 
 
 @tool(Risk.CHANGES, untrusted_output=True)
 async def read_web_page(url: Url) -> str:
-    """Get the main text of a public web page, to answer questions about it or summarise it."""
+    """Get the main text of a public web page, to answer questions or sum it up."""
     final, content_type, content = await _fetch(_web_address(url))
     if "html" in content_type:
         # In a thread, because a large page takes a moment and RT must stay responsive.

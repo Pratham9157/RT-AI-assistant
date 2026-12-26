@@ -96,6 +96,7 @@ def world(tmp_path, monkeypatch):
         return "sound"
 
     monkeypatch.setattr("rt.preferences.set_key", set_key)
+    monkeypatch.setattr("rt.preferences.get_key", lambda owner: "a key" if owner == "sarvam" else None)
     # Replaced for every test, so none can ever change what starts with the real Windows.
     monkeypatch.setattr("rt.preferences.start_with_windows", lambda on: here.log.append(f"startup {on}"))
     monkeypatch.setattr(listener, "record_sample", record)
@@ -127,6 +128,7 @@ def test_opening_shows_everything(world):
 
     world.play(steps)
     shown = world.last(SettingsShown)
+    assert shown.ready["sarvam"]  # A saved key is enough. Using it would cost the user something.
     assert shown.ready["claude_code"] and shown.first_run and shown.voice and not world.file.exists()
 
 

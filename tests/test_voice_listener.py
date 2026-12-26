@@ -1,7 +1,8 @@
 """Tests for hearing: privacy, RT's own voice, when a command ends, and open conversations.
 
 The microphone is fake. Sound is made of blocks with one fixed strength, so that a test can tell
-exactly which block ended up where.
+exactly which block ended up where. The fake echo remover takes out exactly the blocks of RT's own voice. The
+real one has its own tests in test_voice_echo.py.
 """
 
 import io
@@ -15,10 +16,11 @@ import numpy as np
 import pytest
 
 from rt.config import Settings
-from rt.voice import audio, listener, offline, transcribe, wake
+from rt.voice import audio, listener, offline, speaker, transcribe, wake
 from rt.voice.listener import Listener
 
 QUIET, OTHER_TALK, CALL, COMMAND, ECHO = 0, 5000, 9999, 7000, 3000
+VOICE, SILENCE = np.full(1200, 0.3, np.float32), np.zeros(1200, np.float32)  # What RT plays in one block.
 
 
 def sound(strength, seconds):
@@ -56,15 +58,28 @@ class FakeDetector:
         return block[found[-1] + 1 :] if len(found) else None
 
 
+class FakeRemover:
+    """Takes out exactly RT's own voice, once it has learned the room."""
+
+    ready = True
+
+    def clean(self, block, played):
+        """Leave everything but the blocks of RT's voice."""
+        if not self.ready:
+            return block, block
+        rest = np.where(block == ECHO, QUIET, block).astype(np.int16)
+        return rest, rest
+
+
 class World:
     """A listener with a fake microphone. It records everything that happens."""
 
     def __init__(self):
         """Create the listener without starting it."""
-        self.events, self.closed, self.speaking = [], 0, False
+        self.events, self.over_voice, self.closed, self.speaking = [], [], 0, False
         self.rt = Listener(
             on_wake=lambda: self.events.append("wake"),
-            on_text=lambda text, *others: self.events.append((text, *others) if others else text),
+            on_text=self.on_text,
             on_switch=lambda on: self.events.append(on),
             on_level=lambda level: None,
             is_speaking=lambda: self.speaking,
@@ -72,6 +87,11 @@ class World:
             on_error=lambda text: self.events.append(("error", text)),
             on_lost=lambda text: self.events.append(("lost", text)),
         )
+
+    def on_text(self, text, *others, over_voice):
+        """Remember a command, and whether RT was speaking."""
+        self.events.append((text, *others) if others else text)
+        self.over_voice.append(over_voice)
 
     def open_microphone(self, on_block, on_lost):
         """Act as the microphone."""
@@ -84,11 +104,11 @@ class World:
         self.on_lost()
 
     def hear(self, *parts, speaking=False):
-        """Send some sound through the microphone."""
+        """Send some sound through the microphone, while RT speaks or not."""
         self.speaking = speaking
         for part in parts:
             for block in part:
-                self.on_block(block)
+                self.on_block(block, VOICE if speaking else SILENCE)
 
     def wait(self, count):
         """Wait until that many events have happened and all sound was examined. Returns the events."""
@@ -107,14 +127,17 @@ class World:
 
 @pytest.fixture
 def world(monkeypatch):
-    """Start a listener with fakes for the microphone, the models and speech to text."""
+    """Start a listener with fakes for the microphone, the models, the echo and speech to text."""
+    monkeypatch.setattr(listener, "EchoRemover", FakeRemover)
     here = World()
-    here.transcribed = []
+    here.transcribed, here.lengths = [], []
+    speaker.recently_said.clear()
 
     def fake_transcribe(pcm, language, lately, before, private):
         """Return the text chosen by the test, and remember which sound was used."""
         here.transcribed.append(set(np.unique(pcm).tolist()))
         here.asked.append((lately, private))
+        here.lengths.append(np.count_nonzero(pcm == COMMAND) / audio.MIC_RATE)
         texts = [here.text] if isinstance(here.text, str) else here.text
         return [text for text in texts if text]
 
@@ -221,7 +244,22 @@ def test_words_without_text_get_a_second_chance(world):
     world.expect("")
 
 
-def test_rt_never_hears_its_own_yes(world):
+@pytest.fixture(params=["clean", "learning", "no remover"])
+def any_remover(world, request):
+    """Try a test with a remover that works, with one that still learns, and with none."""
+    world.rt._echo_remover.ready = request.param == "clean"
+    if request.param == "no remover":
+        world.rt._echo_remover = None
+    return request.param
+
+
+@pytest.fixture
+def blind(world):
+    """Let RT go without an echo remover, so that it cannot tell its own voice from the user's."""
+    world.rt._echo_remover = None
+
+
+def test_rt_never_hears_its_own_yes(world, any_remover):
     """RT's voice and its echo cannot answer RT's question, but the user can."""
     world.text = "yes"
     world.rt.listen_now()
@@ -235,6 +273,16 @@ def test_rt_never_hears_its_own_yes(world):
     assert world.transcribed == [{QUIET, COMMAND}]
 
 
+def test_the_voice_detector_never_hears_rt(world, any_remover, monkeypatch):
+    """It would expect the voice to go on, and take the quiet rest of RT's voice for the user."""
+    heard = set()
+    monkeypatch.setattr(FakeVoices, "add", lambda self, block: heard.update(np.unique(block).tolist()))
+    world.hear(sound(QUIET, 0.5), sound(ECHO, 2), speaking=True)
+    world.hear(sound(ECHO, 0.5), sound(QUIET, 1))
+    world.expect()
+    assert heard == {QUIET}
+
+
 def test_speaking_is_noted_when_the_sound_arrives(world):
     """RT's voice is recognised even if RT only gets to that sound after it stopped speaking."""
     FakeDetector.free.clear()  # Checking the wake word takes a while.
@@ -246,8 +294,8 @@ def test_speaking_is_noted_when_the_sound_arrives(world):
     assert world.transcribed == []
 
 
-def test_user_can_interrupt(world):
-    """The wake word works while RT speaks. What was heard with RT's voice in it is not used."""
+def test_the_wake_word_interrupts_even_without_an_echo_remover(world, blind):
+    """What was heard with RT's voice in it is not used then."""
     world.hear(sound(ECHO, 1), sound(CALL, 0.05), sound(ECHO, 0.5), speaking=True)
     world.expect("wake")
     world.hear(sound(QUIET, 1), sound(COMMAND, 1), sound(QUIET, 1))
@@ -255,7 +303,7 @@ def test_user_can_interrupt(world):
     assert world.transcribed == [{QUIET, COMMAND}]
 
 
-def test_rt_voice_after_an_interruption_is_not_a_command(world, monkeypatch):
+def test_rt_voice_after_an_interruption_is_not_a_command(world, blind, monkeypatch):
     """The wake check runs behind, so RT's voice can follow the wake word. It must be thrown away."""
     rest = np.concatenate(sound(ECHO, 1) + sound(QUIET, 1))
     hear = FakeDetector.hear
@@ -266,6 +314,269 @@ def test_rt_voice_after_an_interruption_is_not_a_command(world, monkeypatch):
     world.hear(sound(ECHO, 1), sound(CALL, 0.05), speaking=True)
     world.expect("wake")
     assert world.transcribed == []
+
+
+# ---------- Interrupting RT ----------
+
+
+def test_words_after_the_wake_word_count_although_rt_speaks(world):
+    """ "RT, open Chrome" can be said in one breath over RT's voice."""
+    world.hear(sound(ECHO, 1), sound(CALL, 0.05), sound(COMMAND, 1), sound(ECHO, 1), speaking=True)
+    world.expect("wake", "open Chrome")
+    assert world.over_voice == [True] and world.lengths == [1]
+
+
+def test_any_speech_interrupts_rt_in_a_conversation(world):
+    """RT notices it within 0.2 seconds, and the first word is part of the command."""
+    world.rt.talk(True)
+    world.hear(sound(ECHO, 3), speaking=True)
+    world.expect()
+    world.hear(sound(COMMAND, 0.2), speaking=True)
+    world.expect("wake")
+    world.hear(sound(COMMAND, 0.8), sound(QUIET, 1))  # RT went silent in the meantime.
+    world.expect("wake", "open Chrome")
+    assert world.over_voice == [True] and world.lengths == [1]
+    assert world.asked[-1][1], "a conversation stays on this PC"
+    assert ECHO not in world.transcribed[-1]
+
+
+@pytest.mark.parametrize(
+    ("words", "noticing", "events"),
+    [(2000, 1200, []), (2000, 3000, ["wake"]), (6000, 900, [])],  # Below 1000 is no voice for FakeVoices.
+)
+def test_the_rest_of_rts_voice_does_not_interrupt(world, monkeypatch, words, noticing, events):
+    """It is never removed completely, and sounds like a voice. The user is louder than that."""
+
+    def clean(block, played):
+        """Leave some of RT's voice in both kinds of sound."""
+        return tuple(np.where(block == 9000, left, block).astype(np.int16) for left in (words, noticing))
+
+    monkeypatch.setattr(world.rt._echo_remover, "clean", clean)
+    world.rt.talk(True)
+    world.hear(sound(9000, 2), speaking=True)
+    world.expect(*events)
+
+
+def test_a_cough_does_not_interrupt(world):
+    """Less than 0.2 seconds is no word."""
+    world.rt.talk(True)
+    world.hear(sound(ECHO, 1), sound(COMMAND, 0.15), sound(ECHO, 2), speaking=True)
+    world.expect()
+
+
+@pytest.mark.parametrize(("speaking", "kept"), [(True, {700, 800}), (False, {800})])
+def test_soft_first_sounds_are_kept(world, speaking, kept):
+    """They are noticed late, and even later while RT speaks. Without them the first word would be lost."""
+    world.rt.talk(True)
+    world.hear(sound(QUIET, 1), sound(600, 0.6), sound(700, 0.3), sound(800, 0.3), speaking=speaking)
+    world.hear(sound(COMMAND, 1), sound(QUIET, 1))
+    world.expect("wake", "open Chrome")
+    assert kept <= world.transcribed[-1] and not {600, 700, 800} - kept & world.transcribed[-1]
+
+
+@pytest.mark.parametrize(
+    ("before", "speaking_then", "over_voice"),
+    [
+        (0, False, True),  # Its echo can still be in the room.
+        (0.3, False, True),
+        (0.6, False, False),
+        (0.6, True, True),  # It is only between two sentences.
+    ],
+)
+def test_app_is_told_whether_rt_was_speaking(world, before, speaking_then, over_voice):
+    """A yes that begins right after RT's question must count, and one over RT's voice must not."""
+    world.rt.listen_now()
+    world.text = "yes, do it"
+    world.hear(sound(ECHO, 1), speaking=True)
+    world.speaking = speaking_then
+    for block in sound(QUIET, before) + sound(COMMAND, 0.5) + sound(QUIET, 1):
+        world.on_block(block, SILENCE)
+    world.expect(*(["wake"] if over_voice else []), "yes, do it")
+    assert world.over_voice == [over_voice]
+
+
+def test_rt_that_begins_to_speak_during_the_command_counts_too(world):
+    """app.py may have paused RT's voice then, and has to know that it must go on."""
+    world.rt.talk(True)
+    world.hear(sound(QUIET, 1), sound(COMMAND, 0.5))
+    world.hear(sound(COMMAND, 0.2), speaking=True)
+    world.hear(sound(COMMAND, 0.3), sound(QUIET, 1))
+    world.expect("wake", "open Chrome")
+    assert world.over_voice == [True] and world.lengths == [1]
+
+
+def test_listen_now_works_while_rt_speaks(world):
+    """It hears the user at once, and does not give up while RT is still speaking."""
+    world.rt.listen_now()
+    world.hear(sound(ECHO, 8), speaking=True)
+    world.expect()
+    world.hear(sound(COMMAND, 0.5), speaking=True)
+    world.expect("wake")  # Otherwise RT would go on speaking over the user.
+    world.hear(sound(COMMAND, 0.5), sound(QUIET, 1))
+    world.expect("wake", "open Chrome")
+    world.rt.listen_now()
+    world.hear(sound(ECHO, 1), speaking=True)
+    world.hear(sound(QUIET, 7))
+    world.expect("wake", "open Chrome", "")
+
+
+@pytest.mark.parametrize(
+    ("texts", "events"),
+    [
+        (["stop"], ["wake", "stop"]),
+        (["bus", "बस"], ["wake", ("बस", "bus")]),
+        (["hello there"], []),
+        (["please stop the music"], []),
+        ([], []),
+    ],
+)
+def test_a_stop_word_interrupts_without_the_wake_word(world, texts, events):
+    """Nothing else that is said in the room does. It is only written down on this PC, and thrown away."""
+    world.text = texts
+    world.hear(sound(ECHO, 1), sound(COMMAND, 0.5), sound(ECHO, 1), speaking=True)
+    world.expect(*events)
+    assert world.asked == [(None, True)] and all(world.over_voice)
+    world.hear(sound(ECHO, 1), sound(CALL, 0.05), sound(COMMAND, 0.5), sound(QUIET, 1), speaking=True)
+    world.wait(len(events) + 2)
+    assert world.asked[1][0] is None, "the language of others in the room is not the user's"
+
+
+@pytest.mark.parametrize("why", ["too long", "RT is silent", "blind", "still downloading", "broken"])
+def test_when_no_stop_word_is_looked_for(world, monkeypatch, why):
+    """Talk in the room is not even written down, unless it can be a stop word."""
+    world.text, calls = "stop", world.transcribed
+    if why == "blind":
+        world.rt._echo_remover = None
+    elif why == "still downloading":
+        monkeypatch.setattr(offline, "ready", lambda language: False)
+    elif why == "broken":
+        calls = [None]
+
+        def fail(*args):
+            """Act as a damaged model."""
+            calls.clear()
+            raise transcribe.CannotTranscribeError("broken")
+
+        monkeypatch.setattr(transcribe, "transcribe", fail)
+    talk = sound(COMMAND, 1.5 if why == "too long" else 0.5)
+    around = sound(QUIET if why == "RT is silent" else ECHO, 1)
+    world.hear(around, talk, around, speaking=why != "RT is silent")
+    world.expect()
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("said", "texts", "kept"),
+    [
+        ("Say yes, do it, or say no.", ["yes do it"], False),
+        ("Say yes, do it, or say no.", ["यस डू इट", "yesdo it"], False),
+        ("Say yes, do it, or say no.", ["no"], True),  # A word alone must never be lost.
+        ("Say yes, do it, or say no.", ["yes do it please now"], True),
+        ("બોલો, હા, કરી દો, અથવા ના.", ["हा करी दो"], False),  # The same sounds in other letters.
+        ("Should I open Chrome or Edge?", ["open edge"], True),
+        ("The weather tomorrow will be mostly sunny.", ["whether tomorrow will be mostly"], False),
+        ("The weather tomorrow will be mostly sunny.", ["what about the day after tomorrow"], True),
+        ("", ["open Chrome"], True),
+    ],
+)
+def test_rt_does_not_take_its_own_words_for_the_users(world, said, texts, kept):
+    """If its voice comes through anyway, it must not become a request, and never a yes."""
+    world.rt.talk(True)
+    world.text = texts
+    speaker.recently_said.extend(["This was before.", said])
+    world.hear(sound(ECHO, 1), sound(COMMAND, 1), sound(ECHO, 1), speaking=True)
+    world.expect("wake", (tuple(texts) if len(texts) > 1 else texts[0]) if kept else "")
+    assert world.over_voice == [True]
+
+
+def test_the_user_may_repeat_what_rt_said(world):
+    """RT is silent, so it cannot be its own voice."""
+    world.rt.talk(True)
+    world.text = "yes, do it"
+    speaker.recently_said.append("Say yes, do it, or say no.")
+    world.hear(sound(ECHO, 1), speaking=True)
+    world.hear(sound(QUIET, 1), sound(COMMAND, 1), sound(QUIET, 1))
+    world.expect("wake", "yes, do it")
+    assert world.over_voice == [False]
+
+
+def test_rt_works_if_the_echo_remover_cannot_be_loaded(monkeypatch):
+    """Then only the wake word interrupts it, as in version 0.4."""
+
+    def fail():
+        """Act as a PC on which it cannot be loaded."""
+        raise ImportError("no DLL")
+
+    monkeypatch.setattr(listener, "EchoRemover", fail)
+    assert World().rt._echo_remover is None
+
+
+def test_the_room_is_learned_only_once(world):
+    """app.py restarts the microphone often, and that must not make RT blind again."""
+    before = world.rt._echo_remover
+    world.rt.stop()
+    world.rt.start()
+    assert world.rt._echo_remover is before is not None
+
+
+# ---------- Writing a command down early ----------
+
+
+def test_a_command_is_written_down_during_the_pause_at_its_end(world):
+    """This makes RT quicker. If the user goes on, the first try is thrown away."""
+    world.rt.listen_now()
+    world.text = "open"
+    world.hear(sound(COMMAND, 1), sound(QUIET, 0.45))
+    world.expect()
+    assert world.lengths == [1] and world.asked == [(None, True)], "only on this PC"
+    world.text = "open Chrome"
+    world.hear(sound(COMMAND, 1), sound(QUIET, 0.45))
+    world.expect()
+    world.text = "not asked again"
+    world.hear(sound(QUIET, 0.4))
+    world.expect("open Chrome")
+    assert world.lengths == [1, 2]
+
+
+def test_an_old_early_try_is_never_used(world):
+    """The longest command is cut without a pause at its end, so there is no newer one."""
+    world.rt.listen_now()
+    world.text = "open"
+    world.hear(sound(COMMAND, 1), sound(QUIET, 0.45))
+    world.expect()
+    world.text = "open Chrome"
+    world.hear(sound(COMMAND, 19))
+    world.expect("open Chrome")
+
+
+def test_an_early_try_never_goes_online(world, monkeypatch):
+    """Half a sentence must not use up the free limit, and the user may not have finished."""
+    monkeypatch.setattr(offline, "ready", lambda language: False)
+    world.rt.listen_now()
+    world.hear(sound(COMMAND, 1), sound(QUIET, 0.5))
+    world.expect()
+    assert world.transcribed == []
+    world.hear(sound(QUIET, 0.5))
+    world.expect("open Chrome")
+    assert world.asked == [(None, False)]
+
+
+def test_a_failed_early_try_is_repeated(world, monkeypatch):
+    """The second one may use an online service, and tells the user what is wrong."""
+    asked = []
+
+    def only_online(pcm, language, lately, before, private):
+        """Act as if the models on this PC were damaged."""
+        asked.append(private)
+        if private:
+            raise transcribe.CannotTranscribeError("damaged")
+        return ["open Chrome"]
+
+    monkeypatch.setattr(transcribe, "transcribe", only_online)
+    world.rt.listen_now()
+    world.hear(sound(COMMAND, 1), sound(QUIET, 1))
+    world.expect("open Chrome")
+    assert asked == [True, False]
 
 
 def test_stop_closes_the_microphone_and_drops_the_command(world):
@@ -285,6 +596,7 @@ def test_stop_during_transcription_drops_the_text(world, monkeypatch):
 
     def slow(*args):
         """Let the user stop RT while this is working."""
+        time.sleep(0.05)  # RT begins with it before the command is over.
         world.rt.stop()
         return ["delete everything"]
 
@@ -299,6 +611,7 @@ def test_off_counts_even_if_rt_was_stopped_meanwhile(world, monkeypatch):
 
     def slow(*args):
         """Let RT restart its ears while this is working."""
+        time.sleep(0.05)  # RT begins with it before the command is over.
         world.rt.stop()
         return ["RT off"]
 
@@ -451,7 +764,7 @@ def test_other_ways_to_write_a_short_answer_are_passed_on(world):
 
 # The call must be heard in every block, not in every second one.
 @pytest.mark.parametrize("before", [1, 1.05])
-def test_rt_does_not_talk_to_itself(world, before):
+def test_rt_does_not_talk_to_itself(world, blind, before):
     """In an open conversation RT's own voice is no request. Its wake word still interrupts it."""
     world.rt.talk(True)
     world.hear(sound(QUIET, 0.5))
@@ -462,7 +775,7 @@ def test_rt_does_not_talk_to_itself(world, before):
     world.expect("wake")
 
 
-def test_what_the_user_said_before_rt_began_to_speak_is_kept(world):
+def test_what_the_user_said_before_rt_began_to_speak_is_kept(world, blind):
     """RT may begin to speak while the user talks. The rest of the user's sentence is still a request."""
     world.rt.talk(True)
     world.hear(sound(QUIET, 0.5), sound(COMMAND, 1))
@@ -508,7 +821,7 @@ def test_recording_a_sample(monkeypatch):
     def open_microphone(on_block, on_lost):
         """Send the whole recording."""
         for block in sound(QUIET, 1) + sound(COMMAND, 0.6) + sound(QUIET, 1):
-            on_block(block)
+            on_block(block, SILENCE)
         return Microphone()
 
     monkeypatch.setattr(listener, "_Voices", FakeVoices)

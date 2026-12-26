@@ -2,3 +2,5 @@
 * text=auto eol=lf
 # Windows' old command window can misread other line endings.
 *.cmd eol=crlf
+# Only developers need these, so the archive of a release leaves them out.
+.claude/tools export-ignore

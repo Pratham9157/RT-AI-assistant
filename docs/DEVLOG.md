@@ -889,3 +889,91 @@ right. All earlier measurements of speech to text had used computer-generated vo
 - **Not checked:** the owner's own voice, microphone and room. How the four conversation voices sound in Gujarati, because
   nobody listened yet. They were not made for it, so RT gives them Gujarati in Hindi letters. Tasks with several accounts on a
   real website.
+
+## 38. RT remembers, asks less, sounds better, and can be interrupted: 2026-12-27 05:20
+
+The owner used version 0.4.0 and sent a list: the conversation "looks soo ugly". The voice is robotic. Replies have wrong
+grammar and repeat the question. A reminder for 10 seconds was set for a minute, and only a chime came. RT forgets what
+was said a moment ago. It opens a new tab for everything. Nobody can interrupt it. After a "no" it goes on asking, and it
+did not understand "I give you permission, do this task". And there was more they had not listed. This entry is version 0.5.0.
+
+First each complaint was reproduced and measured, then changed. The causes were often not where they seemed to be:
+
+| Complaint | Real cause |
+|---|---|
+| The reminder came after a minute | RT could only count in whole minutes, and began to count when the AI had finished thinking |
+| It only chimed | RT lets the user speak first. In an open conversation it always listens, so its own turn never came |
+| No memory | After RT read any page or window, a safety rule deleted the whole conversation |
+| It goes on asking after a "no" | The "no" went back to the AI as a normal result, and it tried another way |
+| "I give you permission" did nothing | RT only knew a short list of phrases, and it was not on it |
+| Slow, and clumsy Gujarati | Claude Code started anew for each request, with the smallest model |
+
+| File, in order | What changed | Why |
+|---|---|---|
+| `rt/brain/claude_code.py` | Asks the model Sonnet, and starts the program ahead, so that it already waits when the next request comes | Better Gujarati, and an answer in 1.3 to 2.4 seconds instead of 4.2 to 6.9 |
+| `rt/brain/prompt.py`, `context.py` | Short, spoken sentences. Never repeat the question. What reminders rang lately | |
+| `rt/brain/loop.py` | Keeps RT's own words about a page, without web addresses. After a "no" the AI gets no more actions | [Accepted limits](PLAN.md#accepted-limits) |
+| `rt/answers.py` (new), `rt/questions.py`, `rt/safety.py` | Understands yes and no as people say them, in three languages. One yes can cover the harmless steps of a whole task | |
+| `rt/notebook.py`, `rt/tools/memory.py` | Reminders in seconds, counted from the moment of the request | |
+| `rt/app.py`, `rt/events.py`, `rt/__main__.py` | Says a reminder as soon as it is not the user's turn, also in an open conversation and while RT lets them choose. Words over RT's voice are used. A question is not repeated | |
+| `rt/tools/browser.py` (new), `web.py` | Goes on in the open tab. Goes back, changes and closes tabs | [Rule 10](PLAN.md#4-safety-rules) |
+| `rt/tools/system.py`, `screen.py`, `files.py`, `registry.py` | "A bit darker", scrolling, what makes the PC slow, and waiting until an app is really open | Things the owner had not listed, found by going through each action |
+| `rt/voice/spoken.py` (new) | Writes numbers, times, prices and dates as words before RT speaks | Voices for many languages read "7:30" and "72%" in Hindi, in the middle of a Gujarati sentence |
+| `rt/voice/speaker.py` | Replaces the Gujarati letters that some voices skip. Can pause and go on | |
+| `rt/voice/sarvam.py` (new), `rt/config.py`, `preferences.py`, `setup.py` | Four voices made for Indian languages, with the user's own key | [Decision 007](decisions/007-sarvam-voices.md) |
+| `rt/voice/echo.py` (new), `audio.py`, `listener.py` | Takes RT's own voice out of what the microphone hears, so that RT can listen while it speaks | [Decision 006](decisions/006-interrupting-rt.md) |
+| `ui/src/components/Conversation.tsx`, `Thread.tsx`, `Bubbles.tsx`, `Working.tsx`, `Wave.tsx` and others | One stage of glass for the present exchange. Earlier ones behind it, like cards | [Section 6 of the plan](PLAN.md#6-window-design) |
+| `ui/src/App.tsx`, `state.ts`, `time.ts`, `events.ts`, `style.css`, `orb/`, `Approval.tsx`, `Choose.tsx`, `Examples.tsx`, `Ringing.tsx`, `Talk.tsx` | Fitted to the stage: pairs of question and answer, the flight of the grains into it, one kind of glass for everything. `useStickToEnd.ts` is gone, because CSS does its work now | |
+| `ui/src/components/Countdown.tsx`, `MyDay.tsx`, `NotebookScreen.tsx` | The last hour before a reminder counts down | A timer one cannot see feels as if nothing happened |
+| `ui/src/components/KeyField.tsx`, `VoiceSettings.tsx`, `AiSettings.tsx`, `SettingsScreen.tsx` | The new voices and their key | |
+| `.claude/tools/hidden.py` (new), `.claude/agents/`, `.gitignore` | Runs a test program on a desktop that nobody sees | See below |
+| `.gitattributes` | A release does not contain the tools for developers | |
+| `tests/`, `ui/src/*.test.*`, `ui/layout.test.mjs` | New tests. `tests/conftest.py` makes a test fail if it reaches a real window, key or program | |
+| `docs/`, `README.md`, `ui/screenshots/`, `ui/THIRD_PARTY.md`, `pyproject.toml`, `constraints.txt` | Decisions 002, 006 and 007, the plan, new pictures | |
+
+- **A mistake of ours: the tests disturbed the owner.** To try the browser tabs, test programs opened real Edge windows and
+  pulled them to the front, while the owner was working. Now tests that need a real window run on a second desktop,
+  which Windows offers but never shows. It was checked: no window appears, and the window in front stays there.
+- **A wrong guess, and what helped:** we believed that the robotic Gujarati came from writing it in Hindi letters. So RT's
+  voices were recorded and RT's own ears wrote down what they heard. Only 1.3% of the letters were wrong. But the same test showed real
+  mistakes: one voice leaves out "ળ" completely, so "મળી" (found) became "મી". Measure first, then repair.
+- **Why the words are changed only for the voice:** the window still shows "7:30" and "₹500", which are easier to read. Only the
+  voice gets "સાડા સાત" (half past seven).
+- **Why a yes for a whole task is still safe:** it covers only harmless clicks on the same website, or in the same window, in the same request. Buttons
+  such as Send, Buy, Delete and Sign in ask again, and so does every button without a name.
+- **Tried with the real AI,** with pretend actions: 13 short talks in three languages. Most answers came within 1.2 to 2.5 seconds.
+  "Make it 20 instead", "બીજી એક" and "louder" were understood. Talk from a TV got no answer. After a "no", "I give you
+  permission, do this task" led to the action.
+- **Found by the security review,** by attacking the real rules with pretend actions. All fixed, each with a test:
+  - A web page could make Claude Code read any file on the PC. Claude Code puts the content of a file in the place of "@path", even
+    without tools, and RT gives it the text of pages. Version 0.4 had this hole too. It was closed with one of Claude Code's own
+    settings, and checked against a pretend AI server: 0.4 sent the secret test file, 0.5 does not.
+  - RT removed a page's web addresses from its own words, but not from the actions it had asked for. So a page could
+    leave one there for the next request.
+  - One yes to a harmless click in the browser's own bar also covered its address bar, which opens anything.
+  - After a yes to "Next", RT could type the content of a file into the page without asking. Now typing asks again if
+    something private was read.
+  - More than 30 names of serious buttons were missing, such as "Check out" and "Move to trash". "Message Research group" counted as a
+    search box, because "research" contains "search".
+  - RT asked "Sure?", and "sure" is also a yes. Its own echo could have been the answer. Now it asks "Really?".
+- **Found by the quality review,** and fixed, each with a test:
+  - A timer could still only chime: when the user interrupted the sentence before it, or while RT waited for a choice.
+  - After "For how long?", "ten seconds" began with the first request. A timer could ring right after its own answer.
+  - "1લી જાન્યુઆરી" (1st January) was read as "એકલી", which means "alone". "₹5 લાખ" came out as "five rupees lakh", and a
+    telephone number as two huge numbers.
+  - "Yes, close it" was not understood, and "हाँ, क्यों नहीं" (yes, why not) counted as a no.
+  - After a no, RT could say "I stopped because this needed too many steps".
+  - A search replaced the tab in which RT was playing music.
+  - A sentence from a TV took the place of RT's last answer in the window.
+- **Rules broken on purpose** to see whether a test notices: of 46 after the two reviews, 38 were noticed at once. The
+  other tests were made stricter.
+- **Found while measuring how RT is interrupted:** three mistakes, among them one in the test itself. Without pauses between RT's
+  replies, the test hid most of the times when RT interrupted itself. [Decision 006](decisions/006-interrupting-rt.md)
+  has all three.
+- **Found at the very end:** RT only pauses its voice when somebody speaks, because it may be a cough. After "RT off" nobody
+  ended that pause. RT would never have spoken again, not even for a timer. No test had said "RT off" while RT was speaking.
+- **Checked:** 1,441 tests of the core, 118 of the window and 10 of its layout in a real browser. A new installation in an empty
+  folder worked. Real people's recordings were mixed with RT's voice, as in a pretend room: 57 of 60 were noticed.
+- **Not checked:** the owner's own microphone, speakers and room. The voices of Sarvam, because nobody has given RT a key yet.
+  The new rules for browser tabs on the owner's real desktop. Bluetooth speakers. And outside an open
+  conversation, RT still misses about 7 of 10 calls of its name while it speaks.

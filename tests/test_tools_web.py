@@ -23,9 +23,15 @@ ARTICLE = "<html><body><article><p>" + "RT can read this page. " * 20 + "</p></a
 
 @pytest.fixture(autouse=True)
 def browser(monkeypatch):
-    """Record addresses that would open in the browser."""
+    """Record addresses that would open in the browser. How they open is tested in test_tools_browser.py."""
     opened = []
-    monkeypatch.setattr(web.webbrowser, "open", lambda url: opened.append(url) or True)
+
+    def show(address, new_tab=False):
+        """Act as if the address opened."""
+        opened.append((address, "new tab") if new_tab else address)
+        return "in a new tab" if new_tab else "in the same tab"
+
+    monkeypatch.setattr(web.browser, "show", show)
     return opened
 
 
@@ -157,8 +163,51 @@ def test_play_youtube_opens_the_first_real_video(internet, browser):
     internet.pages["https://www.youtube.com/results?search_query=lofi+%26+rain"] = html(
         '{"adSlotRenderer":{"videoId":"ADADADADADA"}},{"videoRenderer":{"videoId":"abc-DEF_123","x":1}}'
     )
-    assert "Playing" in asyncio.run(web.play_youtube("lofi & rain"))
+    assert "normally starts" in asyncio.run(web.play_youtube("lofi & rain"))
     assert browser == ["https://www.youtube.com/watch?v=abc-DEF_123"]
+
+
+def results(*videos):
+    """Build YouTube's page of results. Each video is its number and what else YouTube says about it."""
+    return html("".join('{{"videoRenderer":{{"videoId":"{}",{}}}}},'.format(*video) for video in videos))
+
+
+def test_play_youtube_skips_what_is_no_normal_video(internet, browser):
+    """Shorts stand among the videos, and some videos only begin tomorrow."""
+    page = (
+        ("short_short", '"url":"/shorts/short_short"'),
+        ("later_later", '"upcomingEventData":{}'),
+        # A row of Shorts can follow a normal video in the page.
+        ("first_first", '"url":"/watch?v=first_first"},{"x":"/shorts/other_other"'),
+        ("secon_secon", '"url":"/watch?v=secon_secon"'),
+    )
+    replies = []
+    for args in ({}, {"number": 2, "new_tab": True}, {"number": 3}):
+        internet.pages["https://www.youtube.com/results?search_query=cats"] = results(*page)
+        replies.append(asyncio.run(web.play_youtube("cats", **args)))
+    assert "result 2 is open in a new tab" in replies[1] and "Could not pick" in replies[2]
+    assert browser == [
+        "https://www.youtube.com/watch?v=first_first",
+        ("https://www.youtube.com/watch?v=secon_secon", "new tab"),
+        "https://www.youtube.com/results?search_query=cats",
+    ]
+
+
+@pytest.mark.parametrize("query", ["लता मंगेशकर के गाने", "અરિજિત સિંહ ગીત"])
+def test_play_youtube_in_hindi_and_gujarati(query, internet, browser):
+    """The words arrive at YouTube unchanged."""
+    address = f"https://www.youtube.com/results?search_query={web.quote_plus(query)}"
+    internet.pages[address] = results(("abcdefghijk", '"x":1'))
+    assert "normally starts" in asyncio.run(web.play_youtube(query))
+    assert httpx.URL(address).params["search_query"] == query
+
+
+def test_the_ai_hears_in_which_tab_it_opened(browser):
+    """So RT can tell the user what really happened, and a new tab opens only if they want one."""
+    assert web.open_website("news.example") == "The website is open in the same tab."
+    assert web.open_website("news.example", new_tab=True) == "The website is open in a new tab."
+    assert web.search_web("x", new_tab=True) == "The search results are open in a new tab."
+    assert browser[0] == "https://news.example" and [each[1] for each in browser[1:]] == ["new tab"] * 2
 
 
 @pytest.mark.parametrize(
@@ -212,11 +261,9 @@ def test_unreadable_pages_say_why(page, message, internet):
         read("https://news.example/")
 
 
-def test_look_alike_address_is_refused(monkeypatch):
+def test_look_alike_address_is_refused(browser):
     """A Russian letter in a known name is caught, and the real address is shown."""
-    opened = []
-    monkeypatch.setattr(web, "_open", opened.append)
     with pytest.raises(ValueError, match="xn--"):
         web.open_website("https://\u0430pple.com")
     web.open_website("https://apple.com")
-    assert opened == ["https://apple.com"]
+    assert browser == ["https://apple.com"]

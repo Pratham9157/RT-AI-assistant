@@ -72,8 +72,10 @@ SEARCH_SECONDS = 8.0  # How long find_files may look before it returns what it h
 # Shared description, so the AI learns the path rules once for every action.
 PathText = Annotated[
     str,
-    Field(min_length=1, max_length=400, description="Path from the home folder, e.g. 'Downloads/notes.txt'"),
+    Field(min_length=1, max_length=400, description="From the home folder, e.g. 'Downloads/a.txt'"),
 ]
+# For a second path in the same action. The first one has already explained it.
+SecondPath = Annotated[str, Field(min_length=1, max_length=400)]
 
 
 # ---------- Path checks ----------
@@ -241,7 +243,7 @@ def find_files(
     changed_within_days: Annotated[int, Field(ge=0, le=3650, description="0 means any time")] = 0,
     folder: Annotated[str, Field(max_length=400, description="Where to look, e.g. 'Downloads'")] = "~",
 ) -> str:
-    """Find files or folders by name, kind and age, including inside subfolders. Newest first, 20 at most."""
+    """Find files or folders by name, kind and age, also in subfolders. Newest first, 20 at most."""
     start = safe_path(folder)
     if not start.is_dir():
         raise NotADirectoryError(f"'{_show(start)}' is not a folder.")
@@ -282,7 +284,7 @@ def _type(name: str) -> str:
 
 @tool(Risk.SAFE, untrusted_output=True)
 def list_folder(folder: Annotated[str, Field(max_length=400, description="e.g. 'Desktop'")] = "~") -> str:
-    """List what is directly inside a folder. Shows 100 items at most, folders first."""
+    """List what is directly inside a folder, 100 items at most."""
     path = safe_path(folder)
     if not path.is_dir():
         raise NotADirectoryError(f"'{_show(path)}' is not a folder.")
@@ -295,7 +297,7 @@ def list_folder(folder: Annotated[str, Field(max_length=400, description="e.g. '
 
 @tool(Risk.SAFE, untrusted_output=True)
 def read_document(path: PathText) -> str:
-    """Read the text of a plain text file (.txt, .md, .csv, .json, .html and similar). Not PDF or Word yet."""
+    """Read a text file, such as .txt, .md, .csv or .html. Not PDF or Word yet."""
     file = safe_path(path)
     if file.suffix.lower() not in TEXT_TYPES:
         raise ValueError(f"RT can only read plain text files for now, not '{file.suffix}'.")
@@ -332,7 +334,7 @@ def open_file(path: PathText) -> str:
 
 @tool(Risk.CHANGES)
 def create_file(path: PathText, content: Annotated[str, Field(max_length=100_000)] = "") -> str:
-    """Create a new plain text file (.txt, .md, .csv, .json, .html and similar). Never replaces a file."""
+    """Create a new text file, such as .txt, .md, .csv or .html. Never replaces a file."""
     file = _changeable(path)
     if file.suffix.lower() not in TEXT_TYPES:
         raise ValueError(f"RT can only create plain text files such as .txt or .md, not '{file.suffix}'.")
@@ -353,7 +355,7 @@ def create_folder(path: PathText) -> str:
 
 
 @tool(Risk.CHANGES)
-def move_or_rename(source: PathText, destination: PathText) -> str:
+def move_or_rename(source: PathText, destination: SecondPath) -> str:
     """Move or rename a file or folder. The destination is a new path or a folder. Never overwrites."""
     old = _removable(source)
     new = _new_place(old, destination)
@@ -362,7 +364,7 @@ def move_or_rename(source: PathText, destination: PathText) -> str:
 
 
 @tool(Risk.CHANGES)
-def copy_file(source: PathText, destination: PathText) -> str:
+def copy_file(source: PathText, destination: SecondPath) -> str:
     """Copy one file. The destination is a new path or a folder. Never overwrites."""
     old = safe_path(source)
     if not old.is_file():
@@ -425,7 +427,7 @@ def _sorting_plan(folder: str) -> tuple[Path, list[tuple[Path, str]]]:
 
 @tool(Risk.SAFE, untrusted_output=True)
 def preview_organise_folder(folder: PathText) -> str:
-    """Show how organise_folder would sort a folder's loose files. Changes nothing. Use this first."""
+    """Show what organise_folder would do, without changing anything. Use this first."""
     _, plan = _sorting_plan(folder)
     lines = []
     for group, count in Counter(group for _, group in plan).items():

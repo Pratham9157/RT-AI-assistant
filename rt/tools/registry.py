@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, create_model
 class Risk(StrEnum):
     """How much harm an action could do. This decides when the user is asked first."""
 
-    SAFE = "safe"  # Only looks, or is harmless and instantly reversible, like volume. Never asks.
+    SAFE = "safe"  # Only looks, or does nothing that one would regret, like volume or a search. Never asks.
     CHANGES = "changes"  # Changes something small, or contacts the internet. Asks after reading outside text.
     RISKY = "risky"  # Could lose data, send something, or run code. Always asks.
 
@@ -50,14 +50,17 @@ class Tool:
 def _shorten(schema: Any) -> Any:
     """Leave out what an AI does not need, because it reads all of this for every question.
 
-    Titles only repeat the names, and the safety gate checks the length of text anyway.
+    Titles only repeat the names, and the safety gate checks lengths and smallest values anyway. A default
+    such as false or "" says nothing new either: "required" already tells which arguments may be missing.
     """
     if isinstance(schema, list):
         return [_shorten(part) for part in schema]
     if not isinstance(schema, dict):
         return schema
+    extra = {"title", "minLength", "maxLength", "minimum"}
+    if not schema.get("default"):
+        extra.add("default")
     # An argument could itself be called "title". Its value is a dict, so it is kept.
-    extra = ("title", "minLength", "maxLength")
     return {k: _shorten(v) for k, v in schema.items() if k not in extra or isinstance(v, dict)}
 
 

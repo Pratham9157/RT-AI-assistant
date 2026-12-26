@@ -6,6 +6,7 @@
 # Third-party skills and local tool settings: installed separately, see README
 .claude/*
 !.claude/agents/
+!.claude/tools/
 
 # Built or downloaded files
 .venv/

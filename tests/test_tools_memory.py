@@ -7,7 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from rt.events import Approval
-from rt.notebook import Notebook
+from rt.notebook import Notebook, asked_at
 from rt.safety import SafetyGate, Turn
 from rt.tools import memory
 from rt.tools.registry import TOOLS
@@ -36,6 +36,7 @@ def book(tmp_path, clock, monkeypatch):
     """Give the actions an empty notebook."""
     notebook = Notebook(tmp_path / "notebook.json", clock)
     monkeypatch.setattr(memory, "notebook", notebook)
+    asked_at.set(None)  # Another test may have asked something at another time.
     return notebook
 
 
@@ -158,7 +159,41 @@ def test_the_answer_says_when_it_really_rings(book, when, expected):
     assert ("weekdays" in answer) == ("repeat" in when)
 
 
-@pytest.mark.parametrize("when", [{}, {"at": "2026-12-28 08:05", "in_minutes": 5}])
+@pytest.mark.parametrize(
+    ("when", "seconds"),
+    [
+        ({"in_seconds": 10}, 10),
+        ({"in_minutes": 0, "in_seconds": 45}, 45),
+        ({"in_minutes": 1, "in_seconds": 30}, 90),
+        ({"in_minutes": 2, "in_seconds": 0}, 120),
+    ],
+)
+def test_a_timer_keeps_its_seconds(book, clock, when, seconds):
+    """ "In 10 seconds" once became one minute, because there was no way to say seconds."""
+    answer = memory.set_reminder("Tea", **when)
+    [reminder] = book.reminders
+    assert reminder.at == clock.now + timedelta(seconds=seconds)
+    # The answer names the seconds only if the user did.
+    assert (f"{reminder.at:%H:%M:%S}" in answer) == bool(when["in_seconds"])
+
+
+def test_a_timer_counts_from_when_the_user_asked(book, clock):
+    """The AI needs some seconds to understand. Those are not added to a short timer."""
+    asked_at.set(clock.now)
+    clock.now += timedelta(seconds=4)
+    memory.set_reminder("Tea", in_seconds=10)
+    assert book.reminders[0].at == clock.now + timedelta(seconds=6)
+    # If the time is already over, it rings at once instead of being refused.
+    clock.now += timedelta(seconds=30)
+    memory.set_reminder("Egg", in_seconds=10)
+    egg = next(each for each in book.reminders if each.text == "Egg")
+    assert clock.now < egg.at <= clock.now + timedelta(seconds=2)
+
+
+@pytest.mark.parametrize(
+    "when",
+    [{}, {"at": "2026-12-28 08:05", "in_minutes": 5}, {"at": "2026-12-28 08:05", "in_seconds": 5}],
+)
 def test_exactly_one_kind_of_time_is_needed(book, when):
     """With both, RT would have to guess which one is right."""
     with pytest.raises(ValueError, match="either"):

@@ -148,6 +148,7 @@ const APPEARING = {
   ringing: 'In 10 minutes',
   talk: 'End',
   choice: 'asha@home.example',
+  'long-8': '7 earlier',
 }
 for (const [kind, needed] of Object.entries(APPEARING)) {
   test(`Stop stays where it is for ?demo=${kind}, and "${needed}" can be reached`, async () => {
@@ -158,7 +159,7 @@ for (const [kind, needed] of Object.entries(APPEARING)) {
     for (const width of WIDTHS) {
       for (const height of HEIGHTS) {
         await Promise.all(pages.map((page) => page.setViewportSize({ width, height })))
-        const [calm, now] = await Promise.all(pages.map((page) => page.evaluate(measureStop, needed)))
+        const [calm, now] = await Promise.all([pages[0].evaluate(measureStop), pages[1].evaluate(measureStop, needed)])
         if (`${calm.stop}` !== `${now.stop}`) wrong.push(`${width} x ${height}: Stop moved from ${calm.stop} to ${now.stop}`)
         if (!now.reached) wrong.push(`${width} x ${height}: "${needed}" cannot be clicked`)
       }
@@ -168,12 +169,21 @@ for (const [kind, needed] of Object.entries(APPEARING)) {
   })
 }
 
-/** Runs in the page: the place of Stop after a resize, and whether a click on `needed` would reach it. */
+/**
+ * Runs in the page: the place of Stop right after a resize, and whether a click on `needed` reaches it.
+ * The stage grows and shrinks with a short movement, so `needed` gets one second. Stop gets no time.
+ */
 async function measureStop(needed) {
   for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame)
   const { x, y } = document.querySelector('[aria-label^="Stop RT"]').getBoundingClientRect()
-  const button = [...document.querySelectorAll('button')].find((each) => each.textContent.includes(needed) && each.offsetParent)
-  const place = button?.getBoundingClientRect()
-  const hit = place && document.elementFromPoint(place.x + place.width / 2, place.y + place.height / 2)
-  return { stop: [Math.round(x), Math.round(y)], reached: Boolean(hit && button.contains(hit)) }
+  if (!needed) return { stop: [Math.round(x), Math.round(y)] }
+  const canClick = () => {
+    const button = [...document.querySelectorAll('button')].find((each) => each.textContent.includes(needed) && each.offsetParent)
+    const place = button?.getBoundingClientRect()
+    const hit = place && document.elementFromPoint(place.x + place.width / 2, place.y + place.height / 2)
+    return Boolean(hit && button.contains(hit))
+  }
+  const start = performance.now()
+  while (!canClick() && performance.now() - start < 1000) await new Promise(requestAnimationFrame)
+  return { stop: [Math.round(x), Math.round(y)], reached: canClick() }
 }

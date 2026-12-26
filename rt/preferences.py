@@ -11,7 +11,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from rt.app import NO_MICROPHONE, App
-from rt.config import SETTINGS_FILE, ProviderName, Settings, save_settings, set_key
+from rt.config import SETTINGS_FILE, KeyOwner, ProviderName, Settings, get_key, save_settings, set_key
 from rt.events import (
     ClientMessage,
     DeleteWord,
@@ -49,7 +49,7 @@ class Preferences:
         """Remember the parts. The settings object is shared, so a change reaches every part at once."""
         self._hub, self._settings, self._app = hub, settings, app
         self._check_ready, self._voice, self._file = check_ready, voice, file
-        self._ready: dict[ProviderName, bool] = {}
+        self._ready: dict[KeyOwner, bool] = {}
         self._checking: asyncio.Task[None] | None = None
         self._recording: asyncio.Task[None] | None = None
 
@@ -94,7 +94,7 @@ class Preferences:
 
     async def _check(self) -> None:
         """Find out which AIs can be used, then update the window."""
-        self._ready = await self._check_ready()
+        self._ready = {**await self._check_ready(), "sarvam": bool(get_key("sarvam"))}
         await self._show()
 
     async def _show(self) -> None:
@@ -130,7 +130,7 @@ class Preferences:
         save_settings(self._settings, self._file)
         await self._show()
 
-    async def _save_key(self, provider: ProviderName, key: str) -> None:
+    async def _save_key(self, provider: KeyOwner, key: str) -> None:
         """Keep a key in Windows Credential Manager, or remove it if it is empty."""
         # Keys only have plain letters, digits and signs. This catches a sentence pasted by mistake.
         if not (key.isascii() and key.isprintable()) or " " in key:

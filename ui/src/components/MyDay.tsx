@@ -11,8 +11,9 @@ import { DoneIcon, Icon, StopIcon } from '../icons'
 import { drawingOf } from '../shapes'
 import type { ActionCard } from '../state'
 import { LANG, scriptOf } from '../text'
-import { clockText, repeatOf, useNow, whenOf } from '../time'
+import { clockText, isSoon, repeatOf, useNow, whenOf } from '../time'
 import { Rolling } from './AnimatedText'
+import { Digits, Ring } from './Countdown'
 
 const SPRING = { type: 'spring', stiffness: 260, damping: 26 } as const
 const QUIET = 'flex items-center gap-1 rounded-md py-1 text-sm text-quiet hover:text-ink'
@@ -120,7 +121,7 @@ const IN_PILE = 4 // The Notebook shows the others.
 
 /**
  * The next reminders, on top of each other like slips of paper. They spread out when opened, and a new
- * one drops onto the pile. Adapted from "Card Stack" of Watermelon UI, see THIRD_PARTY.md.
+ * one drops onto the pile. One that rings within the hour is a timer, see Countdown.tsx. Adapted from "Card Stack" of Watermelon UI, see THIRD_PARTY.md.
  */
 function Pile({ reminders }: { reminders: Reminder[] }) {
   const [open, setOpen] = useState(false)
@@ -134,6 +135,7 @@ function Pile({ reminders }: { reminders: Reminder[] }) {
         <AnimatePresence>
           {shown.map((each, i) => {
             const covered = !spread && i > 0
+            const soon = isSoon(each, now)
             return (
               <motion.li
                 key={each.id}
@@ -149,8 +151,14 @@ function Pile({ reminders }: { reminders: Reminder[] }) {
                 style={{ height: HEIGHT, zIndex: IN_PILE - i }}
                 className="absolute inset-x-0 top-0 flex items-center gap-3 rounded-2xl border border-seam bg-plate pr-3 pl-2 shadow-[0_10px_24px_-10px_#000]"
               >
-                <motion.span animate={{ opacity: covered ? 0 : 1 }} className="powder grid size-10 shrink-0 place-items-center rounded-xl">
-                  <Icon name="bell" className="size-4.5" />
+                <motion.span animate={{ opacity: covered ? 0 : 1 }} className="shrink-0">
+                  {soon ? (
+                    <Ring reminder={each} />
+                  ) : (
+                    <span className="powder grid size-10 place-items-center rounded-xl">
+                      <Icon name="bell" className="size-4.5" />
+                    </span>
+                  )}
                 </motion.span>
                 <motion.span animate={{ opacity: covered ? 0 : 1 }} className="min-w-0 flex-1 leading-tight">
                   <span lang={LANG[scriptOf(each.text)]} title={each.text} className="block truncate font-medium">
@@ -160,6 +168,7 @@ function Pile({ reminders }: { reminders: Reminder[] }) {
                     {[whenOf(each.at, now), repeatOf(each)].filter(Boolean).join(' · ')}
                   </span>
                 </motion.span>
+                {soon && !covered && <Digits reminder={each} />}
               </motion.li>
             )
           })}

@@ -8,6 +8,7 @@ conversation, including every finished action, so nothing is done twice.
 import asyncio
 import contextlib
 import json
+import re
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -28,7 +29,8 @@ from rt.brain.prompt import EYES_PROMPT, MAN, PICTURES_OFF, PICTURES_ON, SYSTEM_
 from rt.brain.provider import AI, LABELS, ProviderFailed, Reply
 from rt.config import ProviderName, Settings
 from rt.events import Error, Event, Message, Provider, StateChanged
-from rt.notebook import Notebook
+from rt.language import language_of
+from rt.notebook import Notebook, asked_at
 from rt.safety import SafetyGate, ToolResult, Turn
 from rt.tools.registry import TOOLS, Tool
 
@@ -36,13 +38,32 @@ MAX_ACTIONS = 15  # Per request, so a confused AI cannot go on forever.
 MAX_RESULT_CHARS = 8_000  # Per action. A long web page would use up free AI limits.
 MAX_PAST_REQUESTS = 10  # How many earlier requests RT remembers.
 MAX_PAST_CHARS = 40_000  # The size limit for all of those together.
-# A request that read outside text is remembered only this long, because RT stays cautious meanwhile.
-MAX_PAST_OUTSIDE = 2
+# Finds web addresses: "https://example.com/a", "example.com", "1.2.3.4/a", and names in other alphabets.
+# Browsers also take a full stop from Chinese or Japanese for the dot.
+ADDRESS = re.compile(
+    r"\b[a-z][a-z0-9+.-]*:/{1,2}\S+"
+    r"|\b(?:0x[0-9a-f]+|\d+)(?:(?:[.。．｡](?:0x[0-9a-f]+|\d+)){3}|(?:\.\d+){1,2}(?=[/?#]\S))(?:[:/?#]\S*)?"
+    r"|(?:[\w-]+[.。．｡])+(?:xn--[\w-]+|[a-z]{2,}|[^\W\d_a-z][^\s/:?#.,]+)(?:[:/?#]\S*)?",
+    re.IGNORECASE,
+)
 
 NOTHING_SET_UP = "No AI is set up yet. Add a free Gemini or Groq key in Settings, or start Ollama on this PC."
 TOO_MANY_STEPS = "I stopped because this needed too many steps. Please ask for a smaller part of it."
-REMOVED = "(Text from a web page, file or screen was read here. It has been removed.)"
+REMOVED = (
+    "(Text from a web page, file or screen was here. RT forgets such text. Read it again if you need it.)"
+)
 STOPPED = "(Stopped before finishing.)"
+# After the user said no, if the AI has no words for it.
+NOT_DONE = {"en": "Okay, I left it.", "hi": "ठीक है, नहीं किया।", "gu": "સારું, એ નથી કર્યું."}
+
+
+def _without_addresses(value: Any) -> Any:
+    """Copy the arguments of an action, without any web address."""
+    if isinstance(value, str):
+        return ADDRESS.sub("(address)", value)
+    if isinstance(value, dict):
+        return {ADDRESS.sub("(address)", name): _without_addresses(each) for name, each in value.items()}
+    return [_without_addresses(each) for each in value] if isinstance(value, list) else value
 
 
 @dataclass
@@ -53,6 +74,7 @@ class _Request:
     providers: list[ProviderName]  # Those still worth trying, best first.
     turn: Turn = field(default_factory=Turn)
     current: ProviderName | None = None  # The AI answering now.
+    refused: bool = False  # The user said no to an action, or nothing.
     question: str = ""  # The user's message as this AI sees it, with the time, notes and routines.
     failures: list[str] = field(default_factory=list)  # Why earlier ones could not.
     actions: int = 0  # How many actions were requested so far.
@@ -102,10 +124,11 @@ class Brain:
         self._past: list[_Request] = []  # Earlier requests, oldest first.
         self._notes = {note.id for note in notebook.notes}  # Those that existed at the last request.
 
-    async def handle(self, text: str, overheard: bool = False) -> str:
+    async def handle(self, text: str, overheard: bool = False, at: datetime | None = None) -> str:
         """Do what the user asked and return the reply. Safe to cancel at any point.
 
         overheard: it was said in an open conversation. If it was not meant for RT, the reply is empty.
+        at: when the user said it, if that was not just now.
         """
         # A deleted note must be gone completely, but its text can also be in the conversation. So RT
         # forgets all of that too.
@@ -113,11 +136,11 @@ class Brain:
         if self._notes - notes:
             self._past.clear()
         self._notes = notes
-        # RT's own reply about a web page can repeat orders hidden in that page. While such a reply is
-        # still remembered, a new request starts cautious, just as if it had read the page itself.
-        turn = Turn(tainted=any(past.turn.tainted for past in self._past), overheard=overheard)
         messages = [{"role": "user", "content": text}]
+        turn = Turn(overheard=overheard)
         request = _Request(messages, list(self._settings.provider_order), turn, unsure=overheard)
+        # "In 10 seconds" means from now, and not from when the AI has thought about it.
+        asked_at.set(at or self._notebook.now())
         try:
             answer = await self._work(request)
             if request.ignored:
@@ -166,7 +189,11 @@ class Brain:
                 request.ignored = True  # Nothing else in this answer is done either.
                 return ""
             if not reply.calls or not tools:
-                return reply.text or TOO_MANY_STEPS
+                return reply.text or (
+                    NOT_DONE[language_of(request.messages[0]["content"])]
+                    if request.refused
+                    else TOO_MANY_STEPS
+                )
             request.unsure = False  # The AI does something about these words, so they were meant for RT.
             await self._emit(StateChanged(state="acting"))
             all_done = await self._act(request, reply)
@@ -234,6 +261,11 @@ class Brain:
         names = list(self._ais)
         return dict(zip(names, await asyncio.gather(*(self._ais[n].ready() for n in names)), strict=True))
 
+    def get_ready(self) -> None:
+        """The user begins to speak, so prepare what takes time. Only Claude Code has something to prepare."""
+        if self._settings.claude_code_enabled and self._settings.provider_order[:1] == ["claude_code"]:
+            self._ais["claude_code"].get_ready(self._instructions())
+
     async def warm_up(self) -> None:
         """If Ollama answers first, let it read RT's instructions now and not while the user waits."""
         for name in self._settings.provider_order:
@@ -279,9 +311,11 @@ class Brain:
             *results,
         ]
 
-        all_done, asked = True, False
+        all_done, asked, over = True, False, False
         for call, message in zip(reply.calls, results, strict=True):
-            if asked:
+            if over:
+                result = ToolResult(False, "Not started, because the user has just said no.")
+            elif asked:
                 result = ToolResult(False, "Not started, because the user has just answered. Decide again.")
             elif call.name == ASK_USER.name and request.actions < self._max_actions:
                 unknown = ToolResult(False, "RT was stopped before the user answered.")
@@ -303,6 +337,9 @@ class Brain:
                 message["content"] = _tell(call.name, unknown)
                 result = await self._gate.run(call.name, call.args, request.turn)
             message["content"] = _tell(call.name, result)
+            if result.over:
+                # Without this, an AI could go on with other ways to the same goal, and ask again and again.
+                over, request.refused, request.actions = True, True, self._max_actions
             request.worked = request.worked or result.ok
             if result.forbidden:
                 request.forbidden[call.name] = result.forbidden
@@ -328,6 +365,8 @@ class Brain:
             request.actions = self._max_actions  # The AI must not go on by itself. It can only report.
             return ToolResult(False, "Nobody answered. Say what is done, and what the user has to decide.")
         request.actions = 0  # The user guides the task, so it may have as many steps as it needs.
+        # "For how long?" - "Ten seconds." They begin with the answer.
+        asked_at.set(self._notebook.now())
         # A choice can come from a web page. Clicking on it must not turn its text into an order.
         if answer in given.choices:
             return ToolResult(True, f"The user chose this one, which is only a name: {answer}")
@@ -350,9 +389,19 @@ class Brain:
 
     def _remember(self, request: _Request) -> None:
         """Clean up a finished or stopped request and add it to the conversation."""
-        # Outside text may hide orders, so later requests must not see it.
+        # Outside text may hide orders, so later requests must not see it. RT's own words about it stay,
+        # or the user could not say "and the second one?". They can repeat such an order, though, so they
+        # lose every web address. Then nobody can make RT send something to a website of their own.
         for message in request.outside:
             message["content"] = REMOVED
+        if request.turn.tainted:
+            for message in request.messages:
+                if message["role"] != "user" and message["content"]:
+                    message["content"] = ADDRESS.sub("(address)", message["content"])
+                # A page could also hide its address in an action, such as the words of a search.
+                for call in message.get("tool_calls", []):
+                    arguments = _without_addresses(json.loads(call["function"]["arguments"]))
+                    call["function"]["arguments"] = json.dumps(arguments, ensure_ascii=False)
         # Gemini's signatures are encrypted notes that may be about that text, so they go too.
         for message in request.messages:
             for call in message.get("tool_calls", []):
@@ -368,11 +417,6 @@ class Brain:
             or sum(len(json.dumps(past.messages, ensure_ascii=False)) for past in self._past) > MAX_PAST_CHARS
         ):
             self._past.pop(0)
-
-        # RT can relax once no recent request has read outside text. It then forgets every request
-        # made while it was cautious, because a later reply may have repeated that text too.
-        if not any(past.outside for past in self._past[-MAX_PAST_OUTSIDE:]):
-            self._past = [past for past in self._past if not past.turn.tainted]
 
     @staticmethod
     def _explain(request: _Request) -> str:

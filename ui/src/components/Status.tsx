@@ -3,7 +3,6 @@
  * connection, and problems.
  */
 import { useEffect, useState, type ReactNode } from 'react'
-import { titleOf } from '../describe'
 import type { Provider } from '../events'
 import { AlertIcon, FailedIcon } from '../icons'
 import type { Look } from '../orb/engine'
@@ -23,15 +22,6 @@ const LABELS: Record<Look, string> = {
 }
 const labelOf = (look: Look, state: WindowState) => (state.connection === 'connecting' ? 'Connecting' : LABELS[look])
 
-/** One short line that adds what the label alone does not say. */
-export function detailOf(look: Look, state: WindowState): string {
-  if (state.choice) return 'Choose, or tell RT how to go on.'
-  if (look === 'listening') return state.talking ? 'Just talk. RT hears everything now.' : 'The microphone is on.'
-  if (look === 'offline') return state.connection === 'connecting' ? '' : 'RT cannot hear you or act.'
-  const running = state.actions.findLast((action) => action.status === 'running')
-  return look === 'acting' && running ? titleOf(running.tool, running.args) : ''
-}
-
 /** The label in the top bar of the full window. The dot beats while RT is doing something. */
 export function StateWord({ look, state }: { look: Look; state: WindowState }) {
   const tone = look === 'listening' || look === 'asking' ? 'bg-warn' : look === 'offline' ? 'bg-edge' : 'bg-accent'
@@ -41,11 +31,6 @@ export function StateWord({ look, state }: { look: Look; state: WindowState }) {
       <Scramble text={labelOf(look, state)} />
     </p>
   )
-}
-
-/** The line under RT in the full window. Its space stays when it is empty, so RT does not jump. */
-export function Detail({ look, state }: { look: Look; state: WindowState }) {
-  return <p className="mx-auto min-h-6 max-w-md shrink-0 truncate text-center text-quiet">{detailOf(look, state)}</p>
 }
 
 /** The label under RT in a small window. */

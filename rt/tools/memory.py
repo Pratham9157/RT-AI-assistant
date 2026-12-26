@@ -16,13 +16,14 @@ from pydantic import AfterValidator, Field
 
 from rt.config import one_line
 from rt.language import plain
-from rt.notebook import KeptText, Notebook, Reminder, Repeat
+from rt.notebook import KeptText, Notebook, Reminder, Repeat, asked_at
 from rt.tools.registry import Risk, tool
 
 # Set when RT starts. The window and the clock use the same notebook.
 notebook: Notebook | None = None
 
 A_YEAR = 366 * 24 * 60  # In minutes.
+A_DAY = 24 * 60 * 60  # In seconds.
 WHEN = "%A %d %B %Y, %H:%M"  # With the weekday, so a date that the AI calculated wrongly is noticed.
 
 VisibleText = Annotated[KeptText, AfterValidator(one_line)]
@@ -97,18 +98,24 @@ def _read_time(at: str) -> datetime:
 
 @tool(Risk.CHANGES)
 def set_reminder(
-    text: VisibleText,
+    text: Annotated[VisibleText, Field(description="The sentence that RT says then")],
     at: Annotated[str, Field(max_length=30, description="YYYY-MM-DD HH:MM on this PC's clock")] = "",
-    in_minutes: Annotated[int, Field(ge=0, le=A_YEAR, description="Minutes from now, instead of at")] = 0,
+    in_minutes: Annotated[int, Field(ge=0, le=A_YEAR, description="From now, instead of at")] = 0,
+    in_seconds: Annotated[int, Field(ge=0, le=A_DAY, description="From now, also besides in_minutes")] = 0,
     repeat: Repeat = "never",
 ) -> str:
-    """Let RT say something at a certain time. Give either at or in_minutes. Tell the user the time \
-it returns. For "again in ten minutes", use the same text as before."""
+    """Timer, alarm or reminder: let RT say something at a certain time. Give either at, or in_minutes \
+and in_seconds. For "again in ten minutes", use the same text as before."""
     book = _book()
-    if bool(at) == bool(in_minutes):
-        raise ValueError("Give either at or in_minutes, and not both.")
-    # The notebook's own clock, because it also decides when to ring.
-    time = _read_time(at) if at else book._now() + timedelta(minutes=in_minutes)
+    if bool(at) == bool(in_minutes or in_seconds):
+        raise ValueError("Give either at, or in_minutes and in_seconds, and not both.")
+    now = book.now()  # The notebook's own clock, because it also decides when to ring.
+    if at:
+        time = _read_time(at)
+    else:
+        time = (asked_at.get() or now) + timedelta(minutes=in_minutes, seconds=in_seconds)
+        # A very short one can be over before the AI has answered. Then it rings at once.
+        time = max(time, now + timedelta(seconds=1))
     new = book.remind(text, time, repeat)
     # "Again in ten minutes" also means that the user is done with the one that just rang. This comes
     # second, so nothing is lost if the new one cannot be saved.
@@ -116,7 +123,8 @@ it returns. For "again in ten minutes", use the same text as before."""
     if len(rang) == 1:
         book.remove(rang[0].id)
     # The time in the answer comes from the notebook, which may move it, for example to Monday.
-    return f"RT will say this. {_line(new)}. It rings only while RT is open."
+    seconds = f":{new.at:%S}" if in_seconds else ""
+    return f"RT will say this. {_line(new)}{seconds}. It rings only while RT is open."
 
 
 @tool(Risk.SAFE)
@@ -146,7 +154,7 @@ def _meant(text: str, reminders: list[Reminder]) -> list[Reminder]:
 NOT_FOUND = "No reminder has that text. Use list_reminders, and give the complete text of one."
 
 
-@tool(Risk.CHANGES)
+@tool(Risk.SAFE)
 def reminder_done(text: Wanted) -> str:
     """Put away a reminder that rang, when the user is done with it. A repeating one rings again next time."""
     book = _book()

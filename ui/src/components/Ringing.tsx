@@ -49,9 +49,9 @@ export function Ringing({ reminders, compact, covered, connected, rest, send }: 
       animate={{ opacity: covered ? 0.1 : 1, y: 0 }} // It steps back behind a question.
       transition={{ type: 'spring', stiffness: 260, damping: 24 }}
       // It may shrink and scroll, so in a very low window it never pushes Stop out at the bottom.
-      className="mx-auto max-h-[40dvh] min-h-0 [@media(max-height:639px)]:max-h-[28dvh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-seam bg-plate shadow-[0_24px_50px_-20px_#000] compact:mt-1 compact:max-h-none!"
+      className="mx-auto max-h-[40dvh] min-h-0 [@media(max-height:639px)]:max-h-[28dvh] flex w-full max-w-2xl flex-col rounded-3xl glass compact:mt-1 compact:max-h-none!"
     >
-      <ul className="divide-y divide-seam">
+      <ul className="reading fade-ends min-h-0 divide-y divide-seam overflow-y-auto rounded-[inherit]">
         {shown.map((each) => (
           <Rang
             key={each.id}
@@ -92,7 +92,8 @@ function Rang({ reminder, missed, when, compact, more, ready, disabled, onDone, 
   const id = useId() // Tells a screen reader which reminder a button belongs to.
   return (
     <li className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2 px-4 py-3 compact:px-3 compact:py-2">
-      <div className="flex min-w-0 flex-1 basis-64 items-start gap-3 compact:gap-2">
+      {/* A long text gets the whole width, and its buttons a line of their own. */}
+      <div className={`flex min-w-0 flex-1 items-start gap-3 compact:gap-2 ${reminder.text.length > 90 ? 'basis-full' : 'basis-64'}`}>
         {/* It swings once, like a bell that was just struck. */}
         <motion.span
           animate={{ rotate: [0, -22, 18, -12, 7, 0] }}

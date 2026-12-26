@@ -17,13 +17,14 @@ export function Scramble({ text }: { text: string }) {
   const [step, setStep] = useState(STEPS)
   useEffect(() => {
     if (calm) return
+    let done = 0
     setStep(0)
-    const timer = setInterval(() => setStep((old) => (old < STEPS ? old + 1 : old)), 34)
-    const end = setTimeout(() => clearInterval(timer), 34 * (STEPS + 2))
-    return () => {
-      clearInterval(timer)
-      clearTimeout(end)
-    }
+    // It ends after its last step and not after a fixed time, or a busy PC would keep the random letters.
+    const timer = setInterval(() => {
+      setStep(++done)
+      if (done === STEPS) clearInterval(timer)
+    }, 34)
+    return () => clearInterval(timer)
   }, [text, calm])
   const ready = (step / STEPS) * text.length // Letters before this one are right already.
   const shown = [...text].map((letter, i) =>

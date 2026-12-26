@@ -7,6 +7,7 @@ Why it is not in rt/tools/: the window and the clock use it too. The AI can chan
 the actions in rt/tools/memory.py, which pass the safety gate. It reads it through rt/brain/context.py.
 """
 
+import contextvars
 import threading
 import uuid
 from collections.abc import Callable
@@ -23,6 +24,10 @@ NOTEBOOK_FILE = SETTINGS_FILE.with_name("notebook.json")
 MAX_NOTES = 40
 MAX_REMINDERS = 50
 SNOOZE = timedelta(minutes=10)
+
+# When the user asked for what RT is doing now. A timer of 10 seconds begins there, and not after the AI has
+# thought about it. Every request has its own, also in the thread in which its actions run.
+asked_at: contextvars.ContextVar[datetime | None] = contextvars.ContextVar("asked_at", default=None)
 
 KeptText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 Repeat = Literal["never", "daily", "weekdays", "weekly"]
@@ -80,6 +85,10 @@ class Notebook:
             # Keep the damaged file so the user can recover it, and let RT start normally.
             file.replace(file.with_suffix(".broken.json"))
             self._contents = _Contents()
+
+    def now(self) -> datetime:
+        """Return the time on the clock that decides when to ring."""
+        return self._now()
 
     @property
     def notes(self) -> list[Note]:

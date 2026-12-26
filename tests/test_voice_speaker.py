@@ -45,8 +45,14 @@ class FakeSpeakers:
 
     def __init__(self, fill, pause):
         """Start taking sound on another thread."""
-        self.played, self.on = [], True
+        self.played, self.on = [], False
         self._fill, self._pause = fill, pause
+        self.start()
+
+    def start(self):
+        """Take sound, for the first time or after abort()."""
+        assert not self.on
+        self.on = True
         threading.Thread(target=self._run, daemon=True).start()
 
     def _run(self):
@@ -148,6 +154,122 @@ def test_stop_is_immediate_and_drops_waiting_replies(world):
     assert [s.values() for s in world.speakers[1:]] == [[0.4]]
 
 
+def test_pause_is_silent_at_once_and_resume_goes_on(world, monkeypatch):
+    """The user speaks for longer than any time limit, and then hears the rest from just before."""
+    assert 0 < speaker.STEP_BACK <= 0.3  # The user hears a little again, but no whole sentence.
+    monkeypatch.setattr(speaker, "STEP_BACK", 0.15)
+    world.pause = 0.02
+    ramp = np.arange(24_000, dtype=np.float32) / 24_000 + 0.01  # Each moment has its own strength.
+
+    async def online(piece, voice):
+        """Return one second of sound."""
+        return ramp
+
+    async def impatient(waiting, limit, wait_for=asyncio.wait_for):
+        """Give up after a short time instead of four seconds."""
+        await wait_for(waiting, 0.4)
+
+    monkeypatch.setattr(speaker, "_online_voice", online)
+
+    async def go():
+        """Pause in the middle."""
+        monkeypatch.setattr(speaker.asyncio, "wait_for", impatient)
+        rt, playing = speaker_with_signal()
+        assert rt.resume() is False
+        rt.pause()  # Both may be called at any time.
+        task = asyncio.create_task(rt.say("One. Two."))
+        await playing.wait()
+        await asyncio.sleep(0.07)
+        assert not rt.paused
+        await asyncio.to_thread(rt.pause)
+        assert rt.speaking is False and rt.paused
+        assert not world.speakers[0].on
+        heard = len(world.speakers[0].played)
+        assert 0 < heard < 10
+        await asyncio.sleep(1)
+        assert not task.done() and len(world.speakers[0].played) == heard
+        assert rt.resume() is True and rt.speaking is True
+        assert rt.resume() is False and not rt.paused
+        monkeypatch.undo()
+        await asyncio.wait_for(task, 5)
+        assert rt.speaking is False and rt.resume() is False
+        return heard
+
+    heard = asyncio.run(go())
+    played = np.concatenate(world.speakers[0].played)
+    # All of both sentences was played, and what came just before the pause was played twice.
+    before, after = played[heard * 2400 - 1], played[heard * 2400]
+    # The speakers may have taken one more block of 0.1 seconds, which nobody heard.
+    assert before - 0.16 < after < before - 0.04
+    assert np.isclose(played, ramp[-1]).sum() == 2
+
+
+def test_stop_ends_a_paused_reply(world):
+    """After an interruption the user usually says something new, and the old reply never comes back."""
+    world.pause = 0.02
+
+    async def go():
+        """Pause, stop, and speak again."""
+        rt, playing = speaker_with_signal()
+        task = asyncio.create_task(rt.say("Say 0.1 now. Say 0.2 now."))
+        await playing.wait()
+        rt.pause()
+        rt.stop()
+        await asyncio.wait_for(task, 1)
+        assert rt.resume() is False and rt.speaking is False
+        await rt.say("Say 0.4 now.")
+
+    asyncio.run(go())
+    assert [s.values() for s in world.speakers[1:]] == [[0.4]]
+
+
+def test_a_pause_between_two_sentences_holds(world, monkeypatch):
+    """The next sentence may arrive while RT is paused. It must wait too."""
+    more = asyncio.Event()
+
+    async def slow(piece, voice):
+        """Let the second sentence arrive when the test wants."""
+        if "0.2" in piece.text:
+            await more.wait()
+        return np.full(600, float(piece.text.split()[1]), np.float32)
+
+    monkeypatch.setattr(speaker, "_online_voice", slow)
+
+    async def go():
+        """Pause after the first sentence."""
+        rt, playing = speaker_with_signal()
+        task = asyncio.create_task(rt.say("Say 0.1 now. Say 0.2 now."))
+        await playing.wait()
+        await asyncio.sleep(0.05)
+        rt.pause()
+        more.set()
+        await asyncio.sleep(0.1)
+        assert rt.speaking is False and world.speakers[0].values() == [0.1]
+        assert rt.resume() is True
+        await task
+
+    asyncio.run(go())
+    assert world.speakers[0].values() == [0.1, 0.2]
+
+
+def test_speakers_that_were_unplugged_during_a_pause(world, monkeypatch):
+    """RT gives up this reply instead of staying paused forever."""
+    world.pause = 0.02
+
+    async def go():
+        """Unplug them while RT is paused."""
+        rt, playing = speaker_with_signal()
+        task = asyncio.create_task(rt.say("Say 0.1 now."))
+        await playing.wait()
+        rt.pause()
+        monkeypatch.setattr(FakeSpeakers, "start", lambda self: 1 / 0)
+        assert rt.resume() is False
+        await asyncio.wait_for(task, 1)
+        assert rt.speaking is False
+
+    asyncio.run(go())
+
+
 def test_cancelling_say_also_silences(world):
     """If the lead cancels the task that is speaking, the voice does not carry on by itself."""
     world.pause = 0.05
@@ -212,6 +334,38 @@ def test_the_chosen_voice_speaks(world, monkeypatch):
     assert set(speaker.VOICES) == set(get_args(VoiceName))
 
 
+def test_sarvams_voices_have_a_partner_for_bad_days(world, monkeypatch):
+    """Sarvam reads what it can, and a Microsoft voice of the same gender the rest. RT never goes silent."""
+    asked, used = [], []
+
+    class Service:
+        """Stands in for Sarvam, which reads everything but Gujarati today."""
+
+        def __init__(self, on_problem):
+            """Tell the user something, to see that it arrives."""
+            on_problem("Sarvam is tired.")
+
+        async def read(self, text, language, name):
+            """Return some sound."""
+            asked.append((text, language, name))
+            return None if language == "gu" else np.full(100, 0.4, np.float32)
+
+    async def online(piece, name):
+        """Record which voice was asked for."""
+        used.append(name)
+        return np.full(100, 0.5, np.float32)
+
+    monkeypatch.setattr(speaker, "Sarvam", Service)
+    monkeypatch.setattr(speaker, "_online_voice", online)
+    told = []
+    for name in ("priya", "ratan"):
+        rt = Speaker(lambda level: None, Settings(voice=name), told.append)
+        asyncio.run(rt.say("Hello there. કેમ છો?"))
+        assert world.speakers.pop().values() == [0.4, 0.5]
+    assert asked[:2] == [("Hello there.", "en", "priya"), ("કેમ છો?", "gu", "priya")]
+    assert used == ["gu-IN-DhwaniNeural", "gu-IN-NiranjanNeural"] and told == ["Sarvam is tired."] * 2
+
+
 def test_gujarati_is_written_in_letters_the_voice_can_read(world, monkeypatch):
     """The conversation voices skip Gujarati letters, so they get the Hindi letters for the same sounds."""
     sent = []
@@ -234,6 +388,11 @@ def test_gujarati_is_written_in_letters_the_voice_can_read(world, monkeypatch):
     asyncio.run(Speaker(lambda level: None, Settings(voice="ava")).say("Chrome ખોલું છું."))
     # The last try goes to Microsoft's Gujarati voice, which reads its own letters.
     assert sent == ["Chrome खोलुं छुं.", "Chrome खोलुं छुं.", "Chrome ખોલું છું."]
+    # A voice that takes it for Hindi would skip some letters, and read the number in Hindi.
+    sent.clear()
+    asyncio.run(Speaker(lambda level: None, Settings(voice="ava")).say("બૅટરી 27% છે, દુઃખ મળી ગયું."))
+    assert sent[0] == "बैटरी सत्तावीस टका छे, दुख मली गयुं."
+    assert speaker.in_hindi_letters("मुंबई का टिळक रोड") == "मुंबई का टिळक रोड"  # Hindi stays as it is.
 
 
 def test_windows_voice_is_the_backup(world, monkeypatch):

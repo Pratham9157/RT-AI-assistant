@@ -8,7 +8,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, TypeAdapter
 
-from rt.config import ProviderName, Settings, VoiceName, WakeWord
+from rt.config import KeyOwner, Settings, VoiceName, WakeWord
 from rt.notebook import Note, Reminder
 
 # What RT is doing right now. The window shows a different shape for each one.
@@ -53,6 +53,8 @@ class Approval(BaseModel):
     tool: str
     args: dict[str, Any]
     reason: Literal["risky", "after_untrusted_text", "overheard"]
+    # True if a yes also covers the next harmless clicks and typing in the same website or window.
+    whole_task: bool = False
     expires_in: float  # Seconds until silence counts as "no".
 
 
@@ -110,8 +112,8 @@ class SettingsShown(BaseModel):
     type: Literal["settings"] = "settings"
     settings: Settings
     # Whether each AI has what it needs: a saved key, an installed Claude Code, or a running Ollama
-    # with a model. The keys themselves are never sent to the window.
-    ready: dict[ProviderName, bool]
+    # with a model. For Sarvam's voices, whether a key is saved. The keys themselves are never sent.
+    ready: dict[KeyOwner, bool]
     recorded_words: list[str]  # Names of the wake words the user recorded.
     voice: bool  # False if RT was started with --text-only, so nothing can be recorded.
     first_run: bool  # True until settings are saved for the first time.
@@ -279,7 +281,7 @@ class SaveKey(_FromWindow):
     """The user entered an API key, or removed it with an empty one. Answered by SettingsShown."""
 
     type: Literal["save_key"]
-    provider: Literal["gemini", "groq", "xai"]
+    provider: Literal["gemini", "groq", "xai", "sarvam"]
     key: SecretStr = Field(max_length=400)  # SecretStr shows as ***, so it cannot be printed by accident.
 
 

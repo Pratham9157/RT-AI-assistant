@@ -101,15 +101,16 @@
   --color-on-powder: #07080c;
 }
 
-/* The small always-on-top layout, chosen by the window's size alone. App.tsx uses the same rule. */
-@custom-variant compact {
-  @media (max-width: 559px), (max-height: 479px) {
-    @slot;
-  }
-}
 /* Windows that are not high enough for things that are only nice to have. */
 @custom-variant low {
   @media (max-height: 719px) {
+    @slot;
+  }
+}
+/* The small always-on-top layout, chosen by the window's size alone. App.tsx uses the same rule.
+   It comes after `low`, so it wins in a small window, which is always low as well. */
+@custom-variant compact {
+  @media (max-width: 559px), (max-height: 479px) {
     @slot;
   }
 }
@@ -170,22 +171,245 @@
   background-image: linear-gradient(90deg, var(--color-grain-1), var(--color-grain-2) 50%, var(--color-grain-3));
 }
 
-/* Once a column is scrolled, its lines fade towards the top, which shows that there is more above.
-   The scroll position itself drives this, so a short list that does not scroll is never faded. */
-@property --fade {
+/* ---------- Glass ----------
+   What words stand on: the conversation, questions and reminders. RT hangs above it, so its light falls on
+   the upper edge. `--shine` is the colour of that light. Nothing is blurred, because that would be slow above
+   a moving picture.
+   Strong light is only in the strip above the words. Behind them it is faint and the glass is dark, so the
+   text keeps 4.5 to 1 in all sets of colours, also while RT is loud and a white grain flies behind it. Work
+   that out again before changing the 94%, 9% and 8% here.
+   In a layer, so that the classes on an element can still change something. */
+@layer components {
+  .glass {
+    --shine: var(--color-grain-2);
+    --strip: 2.25rem; /* How high the strong light is. On the stage, the words begin right below it. */
+    @variant compact {
+      --strip: 1.25rem;
+    }
+    border: 1px solid color-mix(in oklab, var(--shine) 24%, var(--color-seam));
+    background:
+      radial-gradient(70% var(--strip) at 50% 0, color-mix(in oklab, var(--shine) 32%, transparent), transparent),
+      radial-gradient(90% 10rem at 50% 0, color-mix(in oklab, var(--shine) 9%, transparent), transparent),
+      linear-gradient(
+        color-mix(in oklab, var(--color-plate) 94%, transparent),
+        color-mix(in oklab, var(--color-page) 94%, transparent)
+      );
+    box-shadow:
+      0 2rem 4rem -1.5rem #000,
+      inset 0 1px 0 rgb(255 255 255 / 0.16);
+  }
+
+  /* More of that light while RT speaks, most of it above the edge. It follows the loudness, see `data-loud`
+     in App.tsx. */
+  .voice-light {
+    --level: 0;
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background:
+      radial-gradient(60% var(--strip) at 50% 0, color-mix(in oklab, var(--color-grain-3) 60%, transparent), transparent),
+      linear-gradient(color-mix(in oklab, var(--color-grain-2) 8%, transparent), transparent);
+    opacity: calc(0.25 + 0.75 * min(1, var(--level) * 1.3));
+    transition: opacity 120ms ease-out;
+    &::before {
+      content: '';
+      position: absolute;
+      inset: -5rem 4% auto;
+      height: 5rem;
+      background:
+        radial-gradient(38% 100% at 50% 100%, color-mix(in oklab, var(--color-grain-3) 55%, transparent), transparent),
+        radial-gradient(50% 100% at 50% 100%, color-mix(in oklab, var(--color-grain-2) 45%, transparent), transparent);
+    }
+  }
+
+  /* The upper edge of the stage, which shines in RT's colours and glows upwards. */
+  .edge-light {
+    position: absolute;
+    top: 0;
+    left: 9%;
+    right: 9%;
+    height: 2px;
+    border-radius: 2px;
+    background: linear-gradient(
+      90deg,
+      transparent,
+      var(--color-grain-1),
+      var(--shine, var(--color-grain-2)) 42%,
+      var(--shine, var(--color-grain-3)) 60%,
+      transparent
+    );
+    &::before {
+      content: '';
+      position: absolute;
+      inset: -3.5rem 0 0;
+      background: radial-gradient(
+        50% 100% at 50% 100%,
+        color-mix(in oklab, var(--shine, var(--color-grain-2)) 30%, transparent),
+        transparent
+      );
+    }
+  }
+
+  /* RT's mark: a small ring of its colours. The letters stand on the dark page, so they are readable in each set. */
+  .mark {
+    display: grid;
+    flex-shrink: 0;
+    place-items: center;
+    width: 2rem;
+    aspect-ratio: 1;
+    border: 2px solid transparent;
+    border-radius: 50%;
+    background:
+      radial-gradient(circle at 50% 0, color-mix(in oklab, var(--color-grain-2) 45%, var(--color-page)), var(--color-page))
+        padding-box,
+      conic-gradient(
+          from 200deg,
+          var(--color-grain-1),
+          var(--color-grain-2),
+          var(--color-grain-3),
+          var(--color-grain-4),
+          var(--color-grain-1)
+        )
+        border-box;
+    box-shadow: 0 0 1rem -0.25rem var(--color-grain-2);
+    font-size: 0.7rem;
+    line-height: 1;
+    font-weight: 700;
+  }
+
+  /* What the user said: a small lamp in RT's colours, so it is clearly the other side. */
+  .capsule {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.6em;
+    max-width: 100%;
+    min-width: 0;
+    padding: 0.4em 1.1em 0.4em 0.85em;
+    border: 1px solid transparent;
+    border-radius: 1.4em 1.4em 0.4em 1.4em;
+    background:
+      linear-gradient(
+          160deg,
+          color-mix(in oklab, var(--color-grain-1) 34%, var(--color-page)),
+          color-mix(in oklab, var(--color-grain-2) 30%, var(--color-page))
+        )
+        padding-box,
+      linear-gradient(120deg, var(--color-grain-1), var(--color-grain-2) 55%, var(--color-grain-3)) border-box;
+    box-shadow:
+      0 0.6rem 1.6rem -0.6rem color-mix(in oklab, var(--color-grain-2) 60%, transparent),
+      inset 0 1px 0 rgb(255 255 255 / 0.2);
+  }
+}
+
+/* Light runs through the words that say what RT is doing. See Working.tsx. */
+@utility shimmer {
+  color: transparent;
+  background: linear-gradient(100deg, var(--color-ink) 38%, var(--color-accent) 50%, var(--color-ink) 62%) 0 0 / 250% 100%;
+  background-clip: text;
+  animation: shimmer 2.4s linear infinite;
+}
+@keyframes shimmer {
+  from {
+    background-position: 125% 0;
+  }
+  to {
+    background-position: -25% 0;
+  }
+}
+
+@layer components {
+  /* A ring of RT's colours that turns while RT works. */
+  .thinking-ring {
+    position: relative;
+    &::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      background: conic-gradient(transparent 8%, var(--color-grain-1), var(--color-grain-2), var(--color-grain-3), var(--color-grain-4));
+      mask: radial-gradient(closest-side, transparent 82%, #000 85%);
+      animation: spin 1.3s linear infinite;
+    }
+    &::after {
+      content: '';
+      position: absolute;
+      inset: 22%;
+      z-index: -1;
+      border-radius: inherit;
+      background: radial-gradient(closest-side, color-mix(in oklab, var(--color-grain-2) 55%, transparent), transparent);
+    }
+  }
+
+  /* Where the words of the answer will stand. Each one lights up after the one before it. */
+  .coming {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem 0.6rem;
+    i {
+      height: 0.7rem;
+      border-radius: 1rem;
+      background: linear-gradient(90deg, var(--color-grain-1), var(--color-grain-2) 60%, var(--color-grain-3));
+      opacity: 0.14;
+      animation: coming 1.9s ease-in-out calc(sibling-index() * 110ms) infinite;
+    }
+  }
+}
+@keyframes coming {
+  35% {
+    opacity: 0.85;
+  }
+  75% {
+    opacity: 0.14;
+  }
+}
+
+/* ---------- Reading ----------
+   Long text fades towards the top and the bottom as long as there is more, so nothing looks cut off. The
+   scroll position itself drives this, so text that fits is never faded. "Before" is where scrolling begins:
+   the top, or the bottom in a thread that begins at its newest words. */
+@property --before {
   syntax: '<length>';
   inherits: false;
   initial-value: 0px;
 }
-@utility fade-top {
-  mask-image: linear-gradient(to bottom, transparent, black var(--fade));
-  animation: fade-top linear both;
-  animation-timeline: scroll(self);
-  animation-range: 0 5rem;
+@property --after {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
 }
-@keyframes fade-top {
+@utility fade-ends {
+  mask-image: linear-gradient(
+    var(--reading-to, to bottom),
+    transparent,
+    black min(var(--before), 25%),
+    black max(100% - var(--after), 75%),
+    transparent
+  );
+  /* The time means nothing here, but the build tool would write 0 for a missing one, and that never fades. */
+  animation:
+    fade-before 1s linear both,
+    fade-after 1s linear both;
+  animation-timeline: scroll(self);
+  animation-range:
+    0 4rem,
+    calc(100% - 4rem) 100%;
+}
+@keyframes fade-before {
   to {
-    --fade: 3.5rem;
+    --before: 2.75rem;
+  }
+}
+@keyframes fade-after {
+  from {
+    --after: 2.75rem;
+  }
+}
+/* The scrollbar is a thin line in RT's colour, and only there for the pointer or the keyboard. */
+.reading {
+  scrollbar-color: transparent transparent;
+  &:hover,
+  &:focus-visible {
+    scrollbar-color: color-mix(in oklab, var(--color-grain-2) 75%, var(--color-ink)) transparent;
   }
 }
 
@@ -267,8 +491,8 @@
   }
 }
 
-/* A light that runs around the edge of a question. The panel itself never moves, because the place of
-   its buttons must not change. After Motion Primitives' "Border Trail", see THIRD_PARTY.md. */
+/* A light that runs around the edge: amber around a question, and in RT's colours around the stage while RT
+   works. The panel of a question itself never moves, because the place of its buttons must not change. After Motion Primitives' "Border Trail", see THIRD_PARTY.md. */
 .trail {
   position: absolute;
   inset: 0;
@@ -285,7 +509,7 @@
     width: 9rem;
     aspect-ratio: 1;
     offset-path: rect(0 auto auto 0 round 9rem);
-    background: radial-gradient(circle, var(--color-ink), var(--color-warn) 45%, transparent 72%);
+    background: radial-gradient(circle, var(--color-ink), var(--trail, var(--color-warn)) 45%, transparent 72%);
     animation: trail 6s linear infinite;
   }
 }
@@ -361,7 +585,8 @@
 
 /* Reduced motion: nothing moves or flows. RT's animation stops by itself, see orb/engine.ts. */
 @media (prefers-reduced-motion: reduce) {
-  *,
+  /* Fading long text is no movement of its own. It only happens where the user scrolls to. */
+  *:not(.fade-ends),
   ::before,
   ::after {
     animation: none !important;
