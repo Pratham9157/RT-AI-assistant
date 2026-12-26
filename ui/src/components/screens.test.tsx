@@ -472,3 +472,14 @@ test('with ten routines the form is gone, and the screen says why', () => {
   expect(control('Add')).toBeUndefined()
   expect(document.querySelector('dialog')!.textContent).toContain('RT can keep 10 routines.')
 })
+
+test('an answer that RT cannot do something is marked with words, and others are not', () => {
+  act(() => root.render(<App demo={false} start={start} />))
+  act(() => {
+    core.onConnection('open', null)
+    core.onEvent({ type: 'message', role: 'rt', text: 'Chrome is open.', cannot: false })
+    core.onEvent({ type: 'message', role: 'rt', text: 'I cannot do this: Call Meera. The reason: RT has no phone.', cannot: true })
+  })
+  const lines = [...document.querySelectorAll('li')].map((line) => line.textContent)
+  expect(lines).toEqual(['RTChrome is open.', 'RTCannot do thisI cannot do this: Call Meera. The reason: RT has no phone.'])
+})

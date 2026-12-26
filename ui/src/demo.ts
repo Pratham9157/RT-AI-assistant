@@ -35,7 +35,7 @@ export function startDemo(listener: Listener, kind: string): Link {
     /** Change RT's state. */
     const be = (state: RtState) => onEvent({ type: 'state', state })
     /** Add a line of conversation. */
-    const say = (role: 'user' | 'rt', text: string) => onEvent({ type: 'message', role, text })
+    const say = (role: 'user' | 'rt', text: string, cannot = false) => onEvent({ type: 'message', role, text, cannot })
 
     /** Send made-up loudness that rises and falls like speech. */
     const sound = async (seconds: number) => {
@@ -56,8 +56,8 @@ export function startDemo(listener: Listener, kind: string): Link {
       await wait(4)
     }
     /** RT replies aloud. */
-    const reply = async (text: string) => {
-      say('rt', text)
+    const reply = async (text: string, cannot = false) => {
+      say('rt', text, cannot)
       be('speaking')
       await sound(1.5 + text.length * 0.07)
       be('idle')
@@ -135,6 +135,10 @@ export function startDemo(listener: Listener, kind: string): Link {
             ? 'The recipe for lemon rice is on your Desktop.'
             : 'The recipe is lemon rice. I did not save it, because the answer was no.',
         )
+
+        // Hindi: something that RT cannot do. It says so plainly, with the reason.
+        await hear('पंखा चालू कर दो')
+        await reply('यह काम मुझसे नहीं हो सकता: पंखा चालू करना। कारण: RT सिर्फ़ इस PC को चलाता है।', true)
 
         // Hindi: look at a picture, and remember something. RT asks before each picture, and then also before
         // the note, because a picture can contain text from others.

@@ -15,7 +15,9 @@ from datetime import datetime
 from typing import Any
 
 import httpx
+from pydantic import ValidationError
 
+from rt.brain.cannot import CANNOT_DO, CannotDo, cannot, not_allowed
 from rt.brain.chat_api import SERVICES, ChatAPI
 from rt.brain.claude_code import ClaudeCode
 from rt.brain.context import with_context
@@ -54,6 +56,8 @@ class _Request:
     actions: int = 0  # How many actions were requested so far.
     worked: bool = False  # Whether any of them did something.
     outside: list[dict[str, Any]] = field(default_factory=list)  # Messages holding outside text.
+    cannot: list[str] = field(default_factory=list)  # What RT cannot do and why, in whole sentences.
+    forbidden: dict[str, str] = field(default_factory=dict)  # Actions that were not allowed, and why.
 
 
 def _tell(name: str, result: ToolResult) -> str:
@@ -106,7 +110,16 @@ class Brain:
         request = _Request([{"role": "user", "content": text}], list(self._settings.provider_order), turn)
         try:
             answer = await self._work(request)
-            event = Message(role="rt", text=answer) if answer else Error(text=self._explain(request))
+            if answer is not None:
+                # The AI did not report what was not allowed, so RT does. Otherwise a wrong "done" would be
+                # the last word.
+                if not request.cannot:
+                    request.cannot = [not_allowed(*each, answer) for each in request.forbidden.items()]
+                answer = " ".join(filter(None, [answer, *request.cannot]))
+            if answer:
+                event = Message(role="rt", text=answer, cannot=bool(request.cannot))
+            else:
+                event = Error(text=self._explain(request))
             request.messages.append({"role": "assistant", "content": event.text})
             await self._emit(event)
             return event.text
@@ -121,7 +134,8 @@ class Brain:
     def _offered(self) -> list[Tool]:
         """List the actions for the AI. Pictures are left out while the user has them turned off."""
         pictures = self._settings.pictures_enabled
-        return [tool for tool in TOOLS.values() if pictures or tool.name != "look_at_window"]
+        offered = [tool for tool in TOOLS.values() if pictures or tool.name != "look_at_window"]
+        return [*offered, CANNOT_DO]
 
     async def _work(self, request: _Request) -> str | None:
         """Switch between asking and acting until there is a final answer. None means no AI worked."""
@@ -136,6 +150,10 @@ class Brain:
                 return reply.text or TOO_MANY_STEPS
             await self._emit(StateChanged(state="acting"))
             all_done = await self._act(request, reply)
+            # Nothing is left to do or to look at, so RT adds its sentence and is finished. Words of the AI
+            # are only about the part that worked, so without one there is nothing to say.
+            if all_done and all(call.name == CANNOT_DO.name for call in reply.calls):
+                return reply.text if request.worked else ""
             # A simple command needs no second question, which halves the waiting time.
             if reply.complete and reply.text and all_done:
                 return reply.text
@@ -229,7 +247,13 @@ class Brain:
             waiting = _tell(call.name, ToolResult(False, "Not started, because RT was stopped first."))
             results.append({"role": "tool", "tool_call_id": call_id, "content": waiting})
         request.messages += [
-            {"role": "assistant", "content": reply.text or None, "tool_calls": calls},
+            # Words for "complete" say that it is done, and are only spoken if that turns out to be true.
+            # If they stayed here after a failure, the AI would apologise for words nobody heard.
+            {
+                "role": "assistant",
+                "content": None if reply.complete else reply.text or None,
+                "tool_calls": calls,
+            },
             *results,
         ]
 
@@ -239,15 +263,39 @@ class Brain:
                 result = ToolResult(False, "Not started, because this request has too many actions.")
             else:
                 request.actions += 1
+                if call.name == CANNOT_DO.name:
+                    result = self._note_cannot(request, call.args)
+                    message["content"] = _tell(call.name, result)
+                    all_done = all_done and result.ok
+                    continue
                 unknown = ToolResult(False, "RT was stopped during this action. It may have happened.")
                 message["content"] = _tell(call.name, unknown)
                 result = await self._gate.run(call.name, call.args, request.turn)
             message["content"] = _tell(call.name, result)
             request.worked = request.worked or result.ok
+            if result.forbidden:
+                request.forbidden[call.name] = result.forbidden
+            elif result.ok:
+                # The same action worked after all, or the AI had first invented a name for it.
+                still = {name: why for name, why in request.forbidden.items() if name in TOOLS}
+                still.pop(call.name, None)
+                request.forbidden = still
             if result.untrusted:
                 request.outside.append(message)
             all_done = all_done and result.ok and not result.untrusted
         return all_done
+
+    @staticmethod
+    def _note_cannot(request: _Request, args: Any) -> ToolResult:
+        """Keep what the AI cannot do, for the end of the request. It must have given a reason."""
+        try:
+            given = CannotDo.model_validate(args)
+        except ValidationError:
+            return ToolResult(False, "Give both task and reason, each in a few words.")
+        sentence = cannot(given.task, given.reason)
+        if sentence not in request.cannot:
+            request.cannot.append(sentence)
+        return ToolResult(True, "RT tells the user this. Do not repeat it.")
 
     def _remember(self, request: _Request) -> None:
         """Clean up a finished or stopped request and add it to the conversation."""

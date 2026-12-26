@@ -5,6 +5,7 @@
  * link or formatting.
  */
 import { motion } from 'motion/react'
+import { DeniedIcon } from '../icons'
 import type { Line } from '../state'
 import { LANG, scriptOf, type Script } from '../text'
 import { useStickToEnd } from './useStickToEnd'
@@ -50,6 +51,13 @@ function Said({ line }: { line: Line }) {
       <p className="flex items-center gap-2 text-sm text-mist">
         <span aria-hidden className={`h-0.5 w-4 ${INK[script]}`} />
         {fromRt ? 'RT' : 'You'}
+        {/* With an icon and words, so that it never depends on colour. */}
+        {line.cannot && (
+          <span className="flex items-center gap-1 text-saffron">
+            <DeniedIcon className="size-4" />
+            Cannot do this
+          </span>
+        )}
       </p>
       {/* `lang` makes screen readers use a Hindi or Gujarati voice. */}
       <p

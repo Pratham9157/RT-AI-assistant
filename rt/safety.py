@@ -72,6 +72,7 @@ class ToolResult:
     ok: bool
     text: str
     untrusted: bool = False  # The agent loop must drop this text from memory when the turn ends.
+    forbidden: str = ""  # Why RT's rules or Windows do not allow it. The user is always told this.
 
 
 class SafetyGate:
@@ -91,7 +92,9 @@ class SafetyGate:
         # 1. Only actions we wrote can run.
         tool = TOOLS.get(name)
         if tool is None:
-            return ToolResult(False, f"There is no action called {name!r}.")
+            return ToolResult(
+                False, f"There is no action called {name!r}.", forbidden="RT has no action for this"
+            )
 
         # 2. Arguments must match the action's type hints exactly.
         try:
@@ -119,9 +122,12 @@ class SafetyGate:
             shown_args = target.shown | {k: v for k, v in shown_args.items() if k not in target.shown}
 
         # 4. Ask first when the rules require it.
-        if reason and not await self._ask(call_id, name, shown_args, reason):
-            await self._emit(Action(id=call_id, tool=name, args=shown_args, status="denied"))
-            return ToolResult(False, "The user did not approve this. Do not try it again another way.")
+        if reason and not (approved := await self._ask(call_id, name, shown_args, reason)):
+            # A "no" and silence have the same effect, but the user should hear which one it was.
+            silence = "Nobody answered in time." if approved is None else ""
+            await self._emit(Action(id=call_id, tool=name, args=shown_args, status="denied", result=silence))
+            why = silence or "The user said no."
+            return ToolResult(False, f"The user did not approve this. {why} Do not try it again another way.")
 
         # 5. Run it, reporting progress. The turn is marked before running, because even an
         #    error message can contain text from a web page.
@@ -149,7 +155,9 @@ class SafetyGate:
         """Tell the user and the AI what went wrong."""
         text = f"{type(error).__name__}: {error}"
         await self._emit(Action(id=call_id, tool=tool.name, args=args, status="failed", result=text))
-        return ToolResult(False, text, tool.untrusted_output)
+        # RT's own rules raise PermissionError, and so does Python when Windows refuses something.
+        forbidden = str(error) if isinstance(error, PermissionError) else ""
+        return ToolResult(False, text, tool.untrusted_output, forbidden)
 
     @staticmethod
     def _reason_to_ask(tool: Tool, turn: Turn) -> str | None:
@@ -161,22 +169,22 @@ class SafetyGate:
             return "after_untrusted_text"
         return "risky" if tool.risk is Risk.RISKY else None
 
-    async def _ask(self, call_id: str, name: str, args: dict[str, Any], reason: str) -> bool:
-        """Show the question and wait. Silence counts as no."""
+    async def _ask(self, call_id: str, name: str, args: dict[str, Any], reason: str) -> bool | None:
+        """Show the question and wait. None means that nobody answered, which counts as no."""
         answer = asyncio.get_running_loop().create_future()
         self._waiting[call_id] = answer
-        approved = False
+        approved = None
         try:
             await self._emit(
                 Approval(id=call_id, tool=name, args=args, reason=reason, expires_in=self._timeout)
             )
             approved = await asyncio.wait_for(answer, self._timeout)
         except TimeoutError:
-            pass  # approved is still False.
+            pass  # approved is still None.
         finally:
             # Also runs when the user presses Stop, so an old question can never be answered later.
             del self._waiting[call_id]
-            await self._emit(ApprovalClosed(id=call_id, approved=approved))
+            await self._emit(ApprovalClosed(id=call_id, approved=bool(approved)))
         return approved
 
     def answer(self, call_id: str, approved: bool) -> bool:

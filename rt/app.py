@@ -29,6 +29,7 @@ from rt.events import (
     StateChanged,
     Stop,
 )
+from rt.language import language_of
 from rt.notebook import Notebook, Reminder
 from rt.safety import SafetyGate, yes_or_no
 from rt.server import Hub
@@ -126,13 +127,6 @@ class PC(Protocol):
 
     def chime(self) -> None:
         """Play the short sound of a reminder, without waiting for its end."""
-
-
-def language_of(text: str) -> str:
-    """Tell the language from the script, so RT asks its questions in the user's language."""
-    if any("\u0a80" <= c <= "\u0aff" for c in text):
-        return "gu"
-    return "hi" if any("\u0900" <= c <= "\u097f" for c in text) else "en"
 
 
 def describe_aloud(question: Approval) -> str | None:

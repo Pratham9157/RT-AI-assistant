@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from rt.brain import ollama
+from rt.brain.cannot import CANNOT_DO
 from rt.brain.loop import Brain
 from rt.brain.ollama import MODEL, Ollama
 from rt.brain.provider import ProviderFailed, Reply
@@ -194,7 +195,8 @@ def test_ollama_reads_the_instructions_early_only_if_it_answers_first(order, war
     ais = {"ollama": AI(), "gemini": AI()}
     asyncio.run(Brain(SafetyGate(None), None, settings, EMPTY, ais).warm_up())
     # The same list as in a real request, or Ollama would have to read everything again.
-    assert asked == [[tool for tool in TOOLS.values() if tool.name != "look_at_window"]] * warmed
+    offered = [*(tool for tool in TOOLS.values() if tool.name != "look_at_window"), CANNOT_DO]
+    assert asked == [offered] * warmed
 
 
 def test_the_action_list_stays_short():

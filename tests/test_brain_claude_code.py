@@ -167,6 +167,38 @@ print("damaged" if tries != 2 else json.dumps({{"is_error": False, "structured_o
     assert count.read_text() == "4"
 
 
+@pytest.mark.parametrize(
+    ("answers", "result"),
+    [
+        (["promise", "act"], "open_app"),
+        (["promise", "promise"], None),
+        (["words"], "Gandhinagar."),
+    ],
+)
+def test_an_empty_promise_is_not_accepted(stand_in, open_app, tmp_path, answers, result):
+    """ "Opening it now" without an action does nothing, so RT asks again, and never passes it on."""
+    claude = stand_in(f"""
+import json, pathlib
+count = pathlib.Path({str(tmp_path / "count")!r})
+tries = int(count.read_text()) if count.exists() else 0
+count.write_text(str(tries + 1))
+answers = {{
+    "promise": {{"reply": "Opening it now.", "actions": [], "complete": False}},
+    "act": {{"reply": "", "actions": [{{"name": "open_app", "args": {{"name": "x"}}}}], "complete": False}},
+    "words": {{"reply": "Gandhinagar.", "actions": [], "complete": True}},
+}}
+print(json.dumps({{"is_error": False, "structured_output": answers[{answers!r}[tries]]}}))
+""")
+    asked = claude.ask("", QUESTION, [open_app])
+    if result is None:
+        with pytest.raises(ProviderFailed, match="did not do it"):
+            asyncio.run(asked)
+    else:
+        reply = asyncio.run(asked)
+        assert (reply.calls[0].name if reply.calls else reply.text) == result
+    assert int((tmp_path / "count").read_text()) == len(answers)
+
+
 def test_a_picture_goes_in_without_giving_tools(stand_in, tmp_path):
     """Claude Code gets the picture through stdin, so it needs no tool to open a file."""
     claude = stand_in(

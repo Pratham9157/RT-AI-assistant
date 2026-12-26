@@ -45,7 +45,12 @@ from their results, for example opening an app. RT then speaks your "reply" once
 succeeded, so word it as already done. If any fails, you see the results and answer again.
 - Otherwise set "complete" to false. Do this when a later step is needed, or when the answer is in \
 the results, for example battery level or a file search. You then see the results before you speak.
-- When nothing more needs doing, leave "actions" empty and put your spoken answer in "reply".
+- When nothing more needs doing, or you must ask the user something first, leave "actions" empty, set \
+"complete" to true and put your spoken answer in "reply". An answer without actions does nothing, so \
+never write there that you are doing something now.
+- The user hears "reply" and every "reason". Write them in the language of the latest message: English \
+for an English one. Write Hindi only in Devanagari and Gujarati only in Gujarati script, never in \
+English letters.
 """
 
 
@@ -144,11 +149,23 @@ class ClaudeCode:
         # The conversation goes in through stdin, which allows 10 MB. All the arguments of a
         # Windows program together must stay under 32,767 characters.
         question = _write_out(messages, tools).encode()
+
+        async def attempt() -> Reply:
+            """Ask, and refuse an empty promise such as "Opening it now" without any action.
+
+            Measured on 2026-12-26: Claude marked all 18 honest answers without an action as complete,
+            and did not mark the one empty promise. So an answer that is neither gives itself away.
+            """
+            reply = self._read(await self._run(arguments, question))
+            if tools and not reply.calls and not reply.complete:
+                raise _UnusableAnswer("said that it would do something, but did not do it")
+            return reply
+
         try:
-            return self._read(await self._run(arguments, question))
+            return await attempt()
         except _UnusableAnswer:
-            # Seen once in testing after under a second. The same question then worked, so ask again.
-            return self._read(await self._run(arguments, question))
+            # A damaged answer was seen once in testing. The same question then worked, so ask again.
+            return await attempt()
 
     async def look(self, system: str, question: str, picture: bytes) -> str:
         """Answer one question about a picture, or raise ProviderFailed."""

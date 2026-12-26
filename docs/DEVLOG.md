@@ -668,3 +668,48 @@ at a time in a copy, to see whether a test notices. No promised feature was miss
   there, the routines are lost, because version 1 does not know them. Notes and reminders stay, because
   they are in their own file.
 - **Not checked:** installing over a real version 1, a real start of Windows, and a PC without Python.
+
+## 34. RT says plainly what it cannot do, and why: 2026-12-26 11:06
+
+The owner asked for a clear answer when a task is impossible: that RT cannot do it, and the reason. They also
+decided to use version 2, so it is now in the project folder, on the branch `version-2`. Version 1 stays on
+the branch `finish-version-1`. This entry is version 0.2.1.
+
+Before anything was built, 14 difficult tasks were tried with a real AI. It was honest most of the time, but
+hid the "no" in friendly words, once gave a wrong reason, and nothing in the window marked such an answer.
+
+| File, in order | What changed | Why |
+|---|---|---|
+| `docs/PLAN.md` | Goal 15, safety rule 17, and the limits | Planned first |
+| `rt/language.py` | New. `language_of` moved here from `rt/app.py` | Two files need it now |
+| `rt/brain/cannot.py` | New. `cannot_do`, an extra way for the AI to answer, and the sentences in three languages | The AI fills in what and why, and RT's code writes the sentence |
+| `rt/safety.py` | A result says why something was forbidden, and a "no" is told apart from silence | The reason comes from the rule itself and not from the AI |
+| `rt/brain/loop.py` | Adds the sentence to the answer. If the AI does not report a forbidden action, RT does | A wrong "done" is not the last word |
+| `rt/brain/claude_code.py` | An answer that promises something but contains no action is asked for again | "Opening Notepad now", and nothing happened |
+| `rt/brain/prompt.py` | A section about what RT cannot do. Pictures that are off use `cannot_do` too | |
+| `rt/events.py`, `ui/src/events.ts`, `ui/src/components/Conversation.tsx` | The window marks the answer with an icon and "Cannot do this" | |
+| `ui/src/demo.ts`, `ui/screenshots/` | The demo has such a task. 2 new pictures | |
+| `rt/brain/context.py`, `README.md`, `pyproject.toml` | The measured size of the instructions, a sentence for users, and version 0.2.1 | |
+| `tests/`, `ui/src/components/screens.test.tsx` | New tests | |
+
+- **Why `cannot_do` is not one of RT's actions:** it changes nothing on the PC. If it were in that list, the
+  window would show a card with "Done" for something that was not done.
+- **Problems that only the real AI showed:**
+  - Asked to mute the phone, it muted the PC. The instructions now forbid doing something similar instead.
+  - It said twice that something is impossible. Now it leaves that to RT.
+  - It said that nothing can be done at a later time, although Windows can plan it. A wrong "I cannot" is as
+    bad as a wrong "done", so it now knows that way.
+  - It apologised for words that nobody had heard. They were a draft for the case that all goes well, and
+    RT no longer keeps a draft that was not spoken.
+  - With the longer instructions, 3 of 40 answers to English requests came in Hindi. Before, it was 0 of 40.
+    The language rule now also stands at the end, and it is 1 of 151. An example in that rule had made it worse.
+- **Learned:** each new instruction weakens the others a little. So compare with the version before, also in
+  things that nobody wanted to change.
+- **Checked:** with Claude Code, the 12 impossible tasks got the clear answer with a true reason in the last
+  two rounds, and the possible ones were not refused. 16 rules were broken one at a time in a copy, and a
+  test noticed each one. That also showed that one test had never been saved.
+- **Measured:** Claude marked 18 of 18 honest answers without an action as complete, and did not mark the one
+  empty promise. The instructions and actions now take 3,950 tokens in llama3.2, and took 3,613 before.
+- **Not checked:** the new answer with Gemini, Groq and Grok, because there are no keys, and how the sentences
+  sound aloud. llama3.2:3b never used `cannot_do`. After a refused action, RT's own sentence was added in 2 of
+  2 tries.

@@ -31,6 +31,7 @@ class Message(BaseModel):
     type: Literal["message"] = "message"
     role: Literal["user", "rt"]
     text: str
+    cannot: bool = False  # True if RT says here that it cannot do something, so the window can mark it.
 
 
 class Action(BaseModel):

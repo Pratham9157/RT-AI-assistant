@@ -1,7 +1,7 @@
 # Describes the RT Python project: its name, the libraries it needs, and the checks it must pass.
 [project]
 name = "rt-assistant"
-version = "0.2.0"
+version = "0.2.1"
 description = "RT: a voice and text assistant that controls Windows in Hindi, Gujarati and English"
 requires-python = ">=3.12"
 license = "MIT"

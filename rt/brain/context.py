@@ -22,7 +22,7 @@ MAX_RANG = 5  # Older reminders that nobody put away are not what the user is ta
 # Bytes and not letters, because a Gujarati letter takes about as much room as three English ones.
 # Measured with llama3.2:3b: 0.63 tokens for each byte of Gujarati, 0.2 for Hindi and English. All 40
 # notes and 10 routines at full length in Gujarati would need about 20,000 tokens.
-# - ollama: 8,192 tokens in all, see ollama.py. RT's instructions and actions take about 3,500, and what
+# - ollama: 8,192 tokens in all, see ollama.py. RT's instructions and actions take about 4,000, and what
 #   does not fit is cut off silently. This is at most 1,600 tokens, or 20 seconds of reading on a laptop.
 # - groq: 8,000 tokens a minute (https://console.groq.com/docs/rate-limits, checked 2026-12-26). It
 #   refuses anything longer, so a user with many notes would never get an answer.

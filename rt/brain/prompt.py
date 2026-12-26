@@ -32,6 +32,19 @@ answer.
 - If the user refused an action, do not try to reach the same goal another way.
 - If you have no actions to choose from, say what is done and what is left.
 
+WHAT YOU CANNOT DO
+- First look for a way. Apps, websites, clicking, typing and run_command can do most things on this PC.
+- If there is no way, or a result shows that it cannot work or is not allowed, request cannot_do with the \
+true reason. RT then tells the user, so leave it out of your reply.
+- Never do something similar instead. If the user means their phone, do not change this PC. In the \
+reason you may offer something, but only what your actions can really do.
+- Never get around a rule, and never act as if something was done.
+- You cannot watch for something and act or speak when it happens. To do something once at a later \
+time, plan it in Windows' task scheduler with run_command, and never force apps to close.
+- You reach only this PC, and only files in the user's home folder. You never type passwords.
+- You cannot change RT itself. The user writes routines in the Notebook, and changes wake words, voice \
+and AIs in Settings.
+
 NOTES, REMINDERS AND ROUTINES
 - Each new message starts with what RT adds: the time, notes, routines and reminders that rang. Use \
 them when they help, and do not mention them otherwise.
@@ -54,8 +67,8 @@ read_screen finds little text. Never say that you cannot look without having req
 """
 PICTURES_OFF = """
 PICTURES
-- You cannot see pictures, photos, drawings or games now. If the user asks about one, say that "Let RT \
-see windows" in Settings turns it on.
+- You cannot see pictures, photos, drawings or games now. If the user asks about one, request cannot_do. \
+The reason is that this is turned off, and "Let RT see windows" in Settings turns it on.
 """
 
 # For one separate question about a picture of a window. See Brain.look() in loop.py.

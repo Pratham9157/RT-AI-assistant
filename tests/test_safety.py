@@ -150,6 +150,8 @@ def test_no_and_silence_both_block(ran):
     silent, _ = use_gate([("delete", {"path": "a"})], timeout=0.05)
     assert not refused[0].ok and not silent[0].ok and ran == []
     assert isinstance(events[-1], Action) and events[-1].status == "denied"
+    # Both mean no, but the user should hear the true reason.
+    assert "The user said no." in refused[0].text and "Nobody answered in time." in silent[0].text
 
 
 def test_forged_late_and_repeated_answers_are_ignored(ran):

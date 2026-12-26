@@ -23,6 +23,7 @@ export interface Message {
   type: 'message'
   role: 'user' | 'rt'
   text: string
+  cannot?: boolean // True if RT says here that it cannot do something.
 }
 
 /** Progress of one action. The same id is sent again each time its status changes. */

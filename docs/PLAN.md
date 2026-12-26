@@ -182,6 +182,12 @@ own servers, and RT skips those.
   everything themselves. The question before each picture is the only protection there.
 - If the PC's clock is wrong for a while, for example years ahead, a repeating reminder moves to that
   time and stays there. It has to be made again.
+- Whether a task without an action is really impossible is the AI's judgement, and RT cannot check it. The
+  reason is also in the AI's words.
+- Of all AIs, only Claude Code says whether its answer is complete. So RT cannot notice an empty promise of
+  another one. Small models on the PC do not use `cannot_do` at all, and there only refused actions are reported.
+- Something planned for a later time is kept by Windows' Task Scheduler. RT asks before planning it, but has
+  no list of it.
 - A website decides what its own buttons do. RT shows which website it is, not what will happen.
 - The question shows and checks about 80 letters on each side of a button. If something
   important is further away, such as the name at the top of a long chat, RT does not notice
@@ -285,6 +291,7 @@ at the right moment, and sees windows it cannot read. Everything in sections 1 t
 | 12 | Write a routine such as "good night" and start it by voice, by typing or with one click | Tests with a pretend AI |
 | 13 | Ask about a window that has no readable text, such as a picture or a game | Tests on test windows. Of the real AIs, only Claude Code was tried |
 | 14 | Let RT open with Windows | Test with a temporary folder |
+| 15 | Hear plainly that RT cannot do something, and why, in their own language | Tests with a pretend AI, and tasks that are impossible for RT with a real one |
 
 **Still to be tried by hand, by the owner:** the sound and the voice of a reminder on the real PC (11), saying
 the name of a routine aloud (12), pictures of a game, and pictures with Gemini, Groq, Grok or Ollama (13),
@@ -324,6 +331,15 @@ These continue the list in section 4.
     window that Windows found, because the AI could choose a wrong one. RT takes a picture of that window
     only, never of its own, and not while Windows sees a password box in it. The answer names the AI that
     saw the picture, and counts as outside text. RT never clicks at a place it only saw in a picture.
+17. **RT says plainly what it cannot do, and why.** For such a task the AI answers with `cannot_do`, and
+    RT's own code turns that into "I cannot do this: ... The reason: ..." in the user's language. The
+    window marks the answer.
+    - If a rule of RT or Windows forbids an action and the AI answers without `cannot_do`, RT's code adds
+      what could not be done and why. So a wrong "done" after a refusal is not the last word.
+    - An AI can also promise something and then do nothing. Claude Code says whether its answer is complete,
+      so RT notices that, asks again, and otherwise reports it.
+    - `cannot_do` does nothing on the PC. It is a way to answer and not one of RT's actions.
+    - RT tells a "no" of the user apart from a question that nobody answered in time.
 
 ### Build order
 

@@ -85,6 +85,7 @@ An assistant that controls a PC needs strict limits. The AI can only ask for one
 - **It asks first** before deleting files, closing apps, running commands, clicking or typing in other windows, or shutting down. No answer means no.
 - **The question shows the real target.** For a click, that is the window, app, website and button as Windows reports them, and the text beside the button. If any of it changes before you say yes, RT does nothing. Only a clock or the number of unread messages may differ.
 - **It distrusts what it reads.** After RT reads a web page, file or window, it asks before every action that changes something. Only harmless ones, such as volume and arranging windows, never ask.
+- **It says plainly what it cannot do.** You hear "I cannot do this", with the reason, in your language. The window marks that answer. If a rule stopped an action and the AI does not mention it, RT adds that itself.
 - **Deleted files** go to the Recycle Bin, and system folders are off limits.
 - **RT cannot approve its own requests.** It never clicks or types in its own window.
 - **Nothing happens behind your back.** A reminder only speaks. It never starts an action.
