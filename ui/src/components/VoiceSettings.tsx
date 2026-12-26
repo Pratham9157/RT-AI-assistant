@@ -7,23 +7,24 @@ import { AlertIcon, DoneIcon, FailedIcon } from '../icons'
 import { MOST_WORDS, wordProblem } from '../settings'
 import type { Edits } from '../state'
 import { LANG, scriptOf } from '../text'
-import { BUTTON, Choice, FIELD, Switch } from './controls'
+import { BUTTON, CARD, Choice, FIELD, Switch } from './controls'
 
-// Each language is shown with its first letter in its own ink, the same inks as in the orb.
+// Each language is shown with its first letter.
 const LANGUAGES: { value: Settings['language']; name: string; own?: string; letters: ReactNode }[] = [
   {
     value: 'auto',
     name: 'Automatic',
     letters: (
       <>
-        <span className="text-saffron">अ</span>
-        <span className="text-mint">અ</span>A
+        <span className="text-grain-2">अ</span>
+        <span className="text-grain-3">અ</span>
+        <span className="text-grain-4">A</span>
       </>
     ),
   },
-  { value: 'hi', name: 'Hindi', own: 'हिन्दी', letters: <span className="text-saffron">अ</span> },
-  { value: 'gu', name: 'Gujarati', own: 'ગુજરાતી', letters: <span className="text-mint">અ</span> },
-  { value: 'en', name: 'English', letters: 'A' },
+  { value: 'hi', name: 'Hindi', own: 'हिन्दी', letters: <span className="text-grain-2">अ</span> },
+  { value: 'gu', name: 'Gujarati', own: 'ગુજરાતી', letters: <span className="text-grain-3">અ</span> },
+  { value: 'en', name: 'English', letters: <span className="text-grain-4">A</span> },
 ]
 
 const VOICES: { value: Settings['voice']; name: string }[] = [
@@ -51,14 +52,14 @@ export function VoiceSettings({ shown, recording, meter, onEdit, onRecord, onSto
   const busy = recording?.status === 'speak'
 
   return (
-    <section aria-labelledby="voice-title" className="flex flex-col gap-6">
+    <section aria-labelledby="voice-title" className={`${CARD} flex flex-col gap-6`}>
       <div>
         <h3 id="voice-title" className="text-2xl font-semibold compact:text-xl">
           Voice
         </h3>
         {!voice && (
           <p className="mt-1 flex items-start gap-2">
-            <AlertIcon className="mt-0.5 size-5 shrink-0 text-saffron" />
+            <AlertIcon className="mt-0.5 size-5 shrink-0 text-warn" />
             RT was started without voice, so it cannot listen, speak or record now. You can still choose, and RT will
             follow it the next time it starts with voice.
           </p>
@@ -67,7 +68,7 @@ export function VoiceSettings({ shown, recording, meter, onEdit, onRecord, onSto
 
       <fieldset aria-describedby="language-about">
         <legend className="text-lg font-medium compact:text-base">The language you speak</legend>
-        <p id="language-about" className="text-sm text-mist">
+        <p id="language-about" className="text-sm text-quiet">
           Without an online key, Automatic often confuses Hindi, Gujarati and Indian English. Choosing one works better.
         </p>
         <div className="mt-2 grid grid-cols-2 gap-2">
@@ -105,7 +106,7 @@ export function VoiceSettings({ shown, recording, meter, onEdit, onRecord, onSto
         {/* Without spoken replies the voice would change nothing, so the text says what to do first. */}
         <fieldset disabled={!settings.voice_replies} aria-describedby="speaker-about">
           <legend className="font-medium">RT’s voice</legend>
-          <p id="speaker-about" className="text-sm text-mist">
+          <p id="speaker-about" className="text-sm text-quiet">
             {settings.voice_replies ? 'Both speak Hindi, Gujarati and English.' : 'Turn on spoken replies to choose a voice.'}
           </p>
           <div className="mt-2 grid grid-cols-2 gap-2">
@@ -198,11 +199,11 @@ function Words(props: WordsProps) {
       <h4 ref={heading} tabIndex={-1} className="w-fit text-lg font-medium compact:text-base">
         {title}
       </h4>
-      <p className="text-sm text-mist">{about}</p>
+      <p className="text-sm text-quiet">{about}</p>
       {words.length > 0 && (
         <ul aria-label={title} className="mt-2 flex flex-wrap gap-2">
           {words.map((word) => (
-            <li key={word} className="flex min-w-0 items-center gap-1 rounded-md border border-seam bg-raised pl-3">
+            <li key={word} className="flex min-w-0 items-center gap-1 rounded-full border border-seam bg-raised pl-4">
               <span lang={LANG[scriptOf(word)]} className="wrap-anywhere">
                 {word}
               </span>
@@ -216,7 +217,7 @@ function Words(props: WordsProps) {
                   onRemove(word)
                   heading.current!.focus() // This button disappears, and the focus must not go with it.
                 }}
-                className="grid size-9 shrink-0 place-items-center rounded-md hover:bg-madder/20 disabled:text-thread disabled:hover:bg-transparent aria-disabled:cursor-not-allowed aria-disabled:text-thread aria-disabled:hover:bg-transparent"
+                className="grid size-9 shrink-0 place-items-center rounded-full hover:bg-bad/20 disabled:text-edge disabled:hover:bg-transparent aria-disabled:cursor-not-allowed aria-disabled:text-edge aria-disabled:hover:bg-transparent"
               >
                 <FailedIcon className="size-4" />
               </button>
@@ -225,10 +226,10 @@ function Words(props: WordsProps) {
         </ul>
       )}
       {locked && words.length > 0 && (
-        <p className="mt-1 text-sm text-mist">This is the only wake word. It must stay while the wake word is on.</p>
+        <p className="mt-1 text-sm text-quiet">This is the only wake word. It must stay while the wake word is on.</p>
       )}
       <form onSubmit={submit} className="mt-2">
-        <label htmlFor={id} className="text-sm text-mist">
+        <label htmlFor={id} className="text-sm text-quiet">
           {label}
         </label>
         <div className="mt-1 flex gap-2">
@@ -252,7 +253,7 @@ function Words(props: WordsProps) {
             {busy ? 'Cancel' : action}
           </button>
         </div>
-        <p id={`${id}-problem`} role="alert" className="text-sm text-madder">
+        <p id={`${id}-problem`} role="alert" className="text-sm text-bad">
           {problem}
         </p>
       </form>
@@ -283,12 +284,12 @@ function Progress({ recording, wakeOn, meter }: ProgressProps) {
     switch (recording.status) {
       case 'speak':
         // Step 0 is set by the window itself, while the core loads what it needs and opens the microphone.
-        if (recording.step === 0) return <p className="text-lg text-mist">Getting ready…</p>
+        if (recording.step === 0) return <p className="text-lg text-quiet">Getting ready…</p>
         return (
           <>
             <p className="text-2xl font-semibold wrap-anywhere">Say {name} now</p>
             {recording.text && <p>{recording.text}</p>}
-            <p className="text-mist">
+            <p className="text-quiet">
               Time {recording.step} of {recording.steps}. Then wait for the next step.
             </p>
           </>
@@ -296,7 +297,7 @@ function Progress({ recording, wakeOn, meter }: ProgressProps) {
       case 'saved':
         return (
           <p className="flex items-start gap-2 wrap-anywhere">
-            <DoneIcon className="mt-0.5 size-5 shrink-0 text-mint" />
+            <DoneIcon className="mt-0.5 size-5 shrink-0 text-good" />
             <span>
               {name} is saved. {wakeOn ? 'Say it to call RT.' : 'Turn on the wake word above to use it.'}
             </span>
@@ -305,7 +306,7 @@ function Progress({ recording, wakeOn, meter }: ProgressProps) {
       case 'failed':
         return (
           <p className="flex items-start gap-2 wrap-anywhere">
-            <AlertIcon className="mt-0.5 size-5 shrink-0 text-madder" />
+            <AlertIcon className="mt-0.5 size-5 shrink-0 text-bad" />
             {recording.text}
           </p>
         )
@@ -315,7 +316,7 @@ function Progress({ recording, wakeOn, meter }: ProgressProps) {
   }
 
   return (
-    <div ref={area} className={status === 'speak' ? 'mt-3 scroll-mb-3 rounded-md border border-saffron bg-deep p-4 compact:p-3' : 'mt-1'}>
+    <div ref={area} className={status === 'speak' ? 'mt-3 scroll-mb-3 rounded-3xl border border-warn bg-well p-5 compact:p-3' : 'mt-1'}>
       {/* Always on the page, because screen readers only announce changes inside it. */}
       <div role="status">{words()}</div>
       {recording && status === 'speak' && (
@@ -325,14 +326,14 @@ function Progress({ recording, wakeOn, meter }: ProgressProps) {
               <li
                 key={i}
                 className={`grid size-8 place-items-center rounded-full border font-semibold ${
-                  i + 1 === recording.step ? 'border-saffron bg-saffron text-dye' : 'border-thread text-mist'
+                  i + 1 === recording.step ? 'border-warn bg-warn text-page' : 'border-edge text-quiet'
                 }`}
               >
-                {i + 1 < recording.step ? <DoneIcon className="size-4 text-mint" /> : i + 1}
+                {i + 1 < recording.step ? <DoneIcon className="size-4 text-good" /> : i + 1}
               </li>
             ))}
           </ol>
-          <p aria-hidden className="mt-3 text-sm text-mist">
+          <p aria-hidden className="mt-3 text-sm text-quiet">
             How loud RT hears you
           </p>
           <progress ref={meter} aria-hidden max={1} value={0} className="time-bar level-bar mt-1 block h-3 w-full" />

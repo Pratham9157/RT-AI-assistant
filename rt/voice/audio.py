@@ -23,7 +23,7 @@ def loudness(samples: np.ndarray) -> float:
 
 
 def level(samples: np.ndarray) -> float:
-    """Turn sound into a 0 to 1 value for the orb.
+    """Turn sound into a 0 to 1 value for the window's grains.
 
     Hearing is logarithmic, so this uses decibels. -50 dB (a quiet room) gives 0 and -10 dB
     (a loud voice) gives 1.

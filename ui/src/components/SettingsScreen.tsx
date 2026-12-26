@@ -2,13 +2,14 @@
  * The Settings screen, which also welcomes a new user.
  *
  * Every change is sent at once, so there is nothing to save at the end. While a wake word is being
- * recorded, the orb beside this screen spells it.
+ * recorded, the grains beside this screen form it.
  */
 import { useEffect, type Dispatch, type RefObject } from 'react'
 import type { ClientMessage, Settings } from '../events'
 import { settingsNow, type Edits, type Input, type WindowState } from '../state'
 import { AiSettings } from './AiSettings'
-import { Switch } from './controls'
+import { ColourSettings } from './Colours'
+import { CARD, Switch } from './controls'
 import { Screen, type ScreenFrame } from './Screen'
 import { VoiceSettings } from './VoiceSettings'
 
@@ -64,7 +65,7 @@ export function SettingsScreen({ state, connected, demo, frame, meter, send, dis
       onClose={close}
       onEscape={recording ? stop : close} // Escape cancels a recording first.
     >
-      {demo && <p className="text-saffron">Demo: nothing is really saved. Please do not enter a real key.</p>}
+      {demo && <p className="text-warn">Demo: nothing is really saved. Please do not enter a real key.</p>}
       {welcome && (
         <p className="text-lg compact:text-base">
           RT works in Hindi, Gujarati and English. To begin, it needs one AI from this list. Everything else can wait,
@@ -88,13 +89,16 @@ export function SettingsScreen({ state, connected, demo, frame, meter, send, dis
           onStop={stop}
           onDelete={deleteWord}
         />
+        <div className={CARD}>
+          <ColourSettings value={shown.settings.colours} onChange={(colours) => onEdit({ colours })} />
+        </div>
         <PcSettings settings={shown.settings} onEdit={onEdit} />
       </fieldset>
       {welcome && (
         <button
           type="button"
           onClick={close}
-          className="min-h-12 rounded-md bg-ivory px-6 text-lg font-semibold text-dye hover:bg-white"
+          className="min-h-13 rounded-full bg-ink px-6 text-lg font-semibold text-page hover:bg-white"
         >
           Start using RT
         </button>
@@ -106,7 +110,7 @@ export function SettingsScreen({ state, connected, demo, frame, meter, send, dis
 /** What RT may see on this PC, and when it opens. */
 function PcSettings({ settings, onEdit }: { settings: Settings; onEdit: (edits: Edits) => void }) {
   return (
-    <section aria-labelledby="pc-title" className="flex flex-col gap-6">
+    <section aria-labelledby="pc-title" className={`${CARD} flex flex-col gap-6`}>
       <h3 id="pc-title" className="text-2xl font-semibold compact:text-xl">
         This PC
       </h3>

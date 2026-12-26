@@ -94,6 +94,8 @@ class Settings(BaseModel):
     pictures_enabled: bool = False
     # Off by default. Reminders only ring while RT is open, so some users want it to open by itself.
     start_with_windows: bool = False
+    # The colours of the window. ui/src/style.css says what each name looks like.
+    colours: Literal["gulal", "peacock", "moonlight"] = "gulal"
 
 
 def load_settings(path: Path = SETTINGS_FILE) -> Settings:

@@ -6,6 +6,7 @@
  */
 import type { Link, Listener } from './connection'
 import { pretendNotebook } from './demoNotebook'
+import { pretendPc } from './demoPc'
 import { pretendSettings } from './demoSettings'
 import type { Action, Approval, Args, RtState } from './events'
 
@@ -16,6 +17,7 @@ class Stopped extends Error {}
 export function startDemo(listener: Listener, kind: string): Link {
   const settings = pretendSettings(listener.onEvent, kind)
   const notebook = pretendNotebook(listener.onEvent, kind)
+  const pc = pretendPc(listener.onEvent)
   let run = 0 // Goes up on every stop, so an older script notices that it is no longer wanted.
   let ids = 0
   let answerQuestion: ((approved: boolean) => void) | null = null
@@ -69,6 +71,7 @@ export function startDemo(listener: Listener, kind: string): Link {
       be('acting')
       onEvent({ ...action, status: 'running', result: '' })
       await wait(2.4)
+      if (status === 'done') pc.apply(tool, args)
       onEvent({ ...action, status, result })
       await wait(0.9)
     }
@@ -100,6 +103,11 @@ export function startDemo(listener: Listener, kind: string): Link {
         await hear('ક્રોમ ખોલો')
         await act('open_app', { name: 'chrome' }, 'Chrome is open.')
         await reply('ક્રોમ ખુલી ગયું છે. બીજું કંઈ કરું?')
+
+        // Hindi: turn the volume down. The dial follows.
+        await hear('आवाज़ चालीस कर दो')
+        await act('set_volume', { percent: 40 }, 'The volume is 40%.')
+        await reply('आवाज़ अब चालीस प्रतिशत है।')
 
         // Hindi: find a file, switch to another AI, and delete after asking.
         await hear('मेरी पुरानी रिपोर्ट ढूँढकर हटा दो')
@@ -135,6 +143,23 @@ export function startDemo(listener: Listener, kind: string): Link {
             ? 'The recipe for lemon rice is on your Desktop.'
             : 'The recipe is lemon rice. I did not save it, because the answer was no.',
         )
+
+        // English: tidy up a folder. RT looks first, so the question can say what will happen.
+        const folder = 'C:\\Users\\Demo\\Downloads'
+        await hear('Tidy up my Downloads folder')
+        await act(
+          'preview_organise_folder',
+          { folder },
+          'Images: 9 (beach.jpg, menu.png, ...)\nDocuments: 7 (bill.pdf, ...)\nVideos: 3 (birthday.mp4, ...)\nPrograms: 4 (setup.exe, ...)',
+        )
+        const tidy = await ask('organise_folder', { folder }, 'after_untrusted_text', 'Sorted 23 files.', true, 9)
+        await reply(tidy ? 'Done. Your 23 files are in 4 folders now.' : 'All right. I moved nothing.')
+
+        // Gujarati: a routine, which is several actions with one short phrase.
+        await hear('કામ શરૂ')
+        await act('open_website', { url: 'https://mail.google.com' }, 'Opened in the browser.')
+        await act('mute', { on: true }, 'The sound is off.')
+        await reply('ઈમેલ ખુલ્લો છે અને અવાજ બંધ છે. કામ શરૂ કરો!')
 
         // Hindi: something that RT cannot do. It says so plainly, with the reason.
         await hear('पंखा चालू कर दो')
@@ -172,12 +197,13 @@ export function startDemo(listener: Listener, kind: string): Link {
   listener.onConnection('demo', null)
   settings.show()
   notebook.show()
+  pc.show()
   void play()
 
   return {
     /** React to the viewer's buttons without pretending that anything real happened. */
     send(message) {
-      if (settings.handle(message) || notebook.handle(message)) return true
+      if (settings.handle(message) || notebook.handle(message) || pc.handle(message)) return true
       if (message.type === 'answer') answerQuestion?.(message.approved)
       else if (message.type === 'stop') {
         run++ // Ends the script at its next step.

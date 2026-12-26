@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import psutil
 import pytest
 
+from rt.events import PcShown
 from rt.tools import system
 from rt.tools.system import Window
 
@@ -260,6 +261,29 @@ def test_volume_and_mute(monkeypatch):
     assert "muted" in system.set_volume(40)
     system.mute(False)
     assert state["muted"] is False
+
+
+def test_dials_show_what_the_pc_has(monkeypatch):
+    """A PC without speakers, brightness or a battery has empty dials instead of an error."""
+
+    def missing():
+        """Act as a PC that has no such part."""
+        raise OSError
+
+    monkeypatch.setattr(system, "_speakers", missing)
+    monkeypatch.setattr(system, "_brightness", missing)
+    monkeypatch.setattr(system.psutil, "sensors_battery", lambda: None)
+    nothing = {"volume": None, "muted": False, "brightness": None, "battery": None, "charging": False}
+    assert system.dials() == nothing
+
+    speakers = SimpleNamespace(GetMasterVolumeLevelScalar=lambda: 0.296, GetMute=lambda: 1)
+    monkeypatch.setattr(system, "_speakers", lambda: speakers)
+    monkeypatch.setattr(system, "_brightness", lambda: 70)
+    battery = SimpleNamespace(percent=81.6, power_plugged=True)
+    monkeypatch.setattr(system.psutil, "sensors_battery", lambda: battery)
+    everything = {"volume": 30, "muted": True, "brightness": 70, "battery": 82, "charging": True}
+    assert system.dials() == everything
+    PcShown(**everything)  # The window's message has exactly these fields.
 
 
 def test_brightness(monkeypatch):

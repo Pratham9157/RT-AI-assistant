@@ -45,6 +45,6 @@ export function useStill(area: RefObject<HTMLElement | null>, shown = '') {
     ready: still ? 'arming' : 'opacity-25',
     /** True for a click that came too early. */
     // timeStamp is when the user clicked. The current time could be later if the PC is busy.
-    early: (event: MouseEvent) => event.timeStamp - since.current < GUARD,
+    early: (event: Pick<MouseEvent, 'timeStamp'>) => event.timeStamp - since.current < GUARD,
   }
 }

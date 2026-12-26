@@ -152,7 +152,7 @@ explicitly settle personal use of this kind, so check the current terms at
 | A picture of a window, after you said yes to it | The first AI in your order that can see. If it fails, the next one | Leave "Let RT see windows" off, as it is at first |
 | Speech after waking | Groq or Gemini, if a key is saved | Save no key. RT then recognises speech on this PC |
 | The text of spoken replies and reminders | Microsoft's online voices | Turn off spoken replies |
-| Searches, and requests for pages and videos | Google, YouTube and the website you ask about | Do not ask RT to use the web |
+| Searches, and requests for pages and videos, also with the Browser and YouTube buttons of the dock | Google, YouTube and the website you ask about | Do not ask RT to use the web, and do not press those two |
 | Requests for the speech models, once | alphacephei.com and huggingface.co | Start RT with `--text-only` |
 
 Google may use what is sent on Gemini's free tier to improve its products. A key saved only
@@ -180,6 +180,8 @@ own servers, and RT skips those.
 - A photo viewer can show a screenshot, so a picture of one window can still show the whole screen.
 - Windows does not know the password boxes of games, remote desktops, and programs that draw
   everything themselves. The question before each picture is the only protection there.
+- The full window always shows your notes and next reminders, also when it comes forward by itself. The small
+  window does not show them, which is better while other people see your screen.
 - If the PC's clock is wrong for a while, for example years ahead, a repeating reminder moves to that
   time and stays there. It has to be made again.
 - Whether a task without an action is really impossible is the AI's judgement, and RT cannot check it. The
@@ -213,25 +215,38 @@ recordings of real people. The owner's own voice, microphone and room still need
 
 ## 6. Window design
 
-- **The orb is RT.** It is built from drifting letters in all three scripts (अ, અ, A)
-  that gather into the words being heard. It has a distinct look for idle, listening,
-  thinking, acting, asking and speaking.
-- **Actions are visible.** Each step appears as a card that runs, then succeeds or
-  fails. The magic comes from seeing real work happen.
-- **Two sizes.** A full window, and a small one that stays above other apps in a corner. The
-  first button at the top right switches between them, and the full window returns to its earlier place.
-  On a screen with little room, such as 1920 x 1080 at 200 % scaling, the full window is already
-  so low that it shows the small layout. The button then cannot offer the always-on-top window.
-- **A reminder takes the stage.** While RT is idle, the letters form the time of the reminder that rang.
+- **RT is alive.** In the middle, up to 7,200 grains of coloured powder take the shape of what RT is doing: a
+  calm ribbon at rest, a ring that trembles with the voice, a slow whirl while it thinks, and the drawing
+  of each action, such as a folder or a loudspeaker. The state also stands there in words.
+- **Magic shows what really happens.** When an action changes something, grains fly from the middle to that
+  place, and it lights up: the volume dial turns, a new reminder drops onto the pile. Nothing moves
+  without a reason.
+- **Everything can be touched.** Left is *My day*: the time, reminders, routines and notes. Right are the
+  *Controls*: a volume dial, music buttons, the brightness, and what RT did. Below is a dock for things
+  that need no AI. The dials, the battery and the lists show the real state of the PC, also when something else
+  changes it.
+- **Three layouts, chosen by the size of the window alone.** From 1080 pixels on, all three parts stand side by side. Below
+  that they become tabs. Narrower than 560 or lower than 480 pixels, only RT, the newest words and the text box are left. That small window stays
+  above other apps in a corner. In a low window, the examples and the dock disappear first.
+  The button with two arrows at the top right switches to the small window and back. On a screen with little room,
+  such as 1920 x 1080 at 200 % scaling, the full window is already so low that it shows the small layout. The
+  button then cannot offer the always-on-top window.
+- **Three sets of colours:** Gulal, Peacock and Moonlight. Text has a contrast of at least 4.5 to 1 in all of them.
+- **A reminder takes the stage.** While RT is idle, the grains form the time of the reminder that rang.
   Its buttons are at the top right, away from Stop and from "Yes". The Notebook, beside Settings, shows
-  reminders, notes and routines.
-- **"Yes" is measured.** `npm run test:layout` opens a real browser in 81 window sizes and fails if
+  all reminders, notes and routines.
+- **A question stands still.** Everything around it steps back, but nothing inside it moves, and light only runs
+  along its edge. `npm run test:layout` opens a real browser in 81 window sizes and fails if
   "Yes" covers Stop, the microphone, Send, the size button or a reminder's button, or if a click in the
-  first half second counts. It does not measure other buttons, such as those in Settings.
+  first half second counts. It does not measure other buttons, such as those in Settings and the dock. It also
+  checks that Stop does not move when a reminder rings.
 - **Readable first.** Keyboard control, reduced-motion support, strong contrast, and
-  fonts made for Devanagari and Gujarati.
-- Watermelon UI, Motion Primitives, Manus and Haikei were suggested as inspiration. RT contains no
-  code or pictures from them.
+  fonts made for Devanagari and Gujarati. Hindi and Gujarati text is animated in whole words, because their
+  letters join.
+- **Light on the PC.** RT draws 60 pictures a second while it works, 30 at rest, and none while the window is
+  hidden. On a slow PC it uses fewer grains by itself.
+- Several parts are adapted from Motion Primitives and Watermelon UI, two open-source collections.
+  [THIRD_PARTY.md](../ui/THIRD_PARTY.md) names each one. Manus and Haikei were inspiration only.
 
 ## 7. The development council
 
@@ -293,6 +308,7 @@ at the right moment, and sees windows it cannot read. Everything in sections 1 t
 | 13 | Ask about a window that has no readable text, such as a picture or a game | Tests on test windows. Of the real AIs, only Claude Code was tried |
 | 14 | Let RT open with Windows | Test with a temporary folder |
 | 15 | Hear plainly that RT cannot do something, and why, in their own language | Tests with a pretend AI, and tasks that are impossible for RT with a real one |
+| 16 | See and change the volume and the brightness in the window, and open common things without an AI | Tests with a pretend PC, and a real browser |
 
 **Still to be tried by hand, by the owner:** the sound and the voice of a reminder on the real PC (11), saying
 the name of a routine aloud (12), pictures of a game, and pictures with Gemini, Groq, Grok or Ollama (13),
@@ -341,6 +357,14 @@ These continue the list in section 4.
       so RT notices that, asks again, and otherwise reports it.
     - `cannot_do` does nothing on the PC. It is a way to answer and not one of RT's actions.
     - RT tells a "no" of the user apart from a question that nobody answered in time.
+18. **The window's own controls can do only a few things.** The dials and the dock work without an AI. The core
+    accepts eight actions from them, and none is risky: volume, mute, brightness, music keys, opening an app or a
+    website, a screenshot, and locking the PC. Each one still passes the safety gate, which checks its values.
+    They never ask, even after RT read a web page, because the user pressed them.
+    - The window comes forward by itself when a reminder rings or RT hears its name. For half a second after that,
+      and after a question closes, clicks on these controls do not count. They may have been meant for something else.
+    - The volume dial only turns. No single click makes the PC loud.
+    - Stop also stops what was started by hand and still waits.
 
 ### Build order
 

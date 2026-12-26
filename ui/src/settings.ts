@@ -36,14 +36,14 @@ const MOST_STEPS = 400 // The letters of a routine's steps.
 const lettersOf = (text: string) => [...text].length
 
 /** Capital letters make no difference when speaking, so "rt" and "RT" are the same. */
-const same = (one: string, other: string) => one.normalize().toLowerCase() === other.normalize().toLowerCase()
+export const sameWords = (one: string, other: string) => one.trim().normalize().toLowerCase() === other.trim().normalize().toLowerCase()
 
 /** Say why a wake word cannot be added, or return '' if it can. */
 export function wordProblem(word: string, others: string[], most = Infinity): string {
   const letters = lettersOf(word)
   if (letters === 0) return 'Type a word first.'
   if (letters > MOST_LETTERS) return `Too long: ${letters} of ${MOST_LETTERS} characters.`
-  if (others.some((other) => same(other, word))) return `“${word}” is already in this list.`
+  if (others.some((other) => sameWords(other, word))) return `“${word}” is already in this list.`
   if (others.length >= most) return `This list is full. It can hold ${most} words, so remove one first.`
   return ''
 }
@@ -57,7 +57,7 @@ const UNSEEN =
 export function routineProblem({ name, steps }: Routine, others: Routine[]): string {
   if (!name) return 'Give the routine a name first.'
   if (lettersOf(name) > MOST_LETTERS) return `The name is too long: ${lettersOf(name)} of ${MOST_LETTERS} characters.`
-  if (others.some((other) => same(other.name, name))) return `There is already a routine called “${name}”.`
+  if (others.some((other) => sameWords(other.name, name))) return `There is already a routine called “${name}”.`
   if (!steps) return 'Write what RT should do.'
   if (lettersOf(steps) > MOST_STEPS) return `The steps are too long: ${lettersOf(steps)} of ${MOST_STEPS} characters.`
   if (UNSEEN.test(name + steps)) return 'There is a hidden character in these words. Please type them instead of pasting.'

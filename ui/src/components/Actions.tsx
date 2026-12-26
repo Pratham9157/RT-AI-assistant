@@ -1,39 +1,45 @@
 /**
- * What RT is doing and has done, one card per action.
+ * What RT is doing and has done, the newest first, as a line of small steps.
  *
- * A running card is where the orb's stream of letters lands, so the user sees real work happen.
+ * When an action is done, grains fly from RT to the part of the window that it changed. If it changed
+ * nothing that can be seen here, they fly to this list.
  */
-import { motion } from 'motion/react'
+import { AnimatePresence, motion } from 'motion/react'
 import { titleOf } from '../describe'
-import { DeniedIcon, DoneIcon, EndedIcon, FailedIcon, RunningIcon } from '../icons'
+import { DeniedIcon, DoneIcon, EndedIcon, FailedIcon, Icon, RunningIcon } from '../icons'
+import { drawingOf } from '../shapes'
 import { STATUS_WORDS, type ActionCard } from '../state'
-import { useStickToEnd } from './useStickToEnd'
+import { clockAt } from '../time'
 
 /** Each status has its own icon and word, so colour is only an extra. */
 const LOOKS = {
-  running: { Icon: RunningIcon, tone: 'text-ivory' },
-  done: { Icon: DoneIcon, tone: 'text-mint' },
-  failed: { Icon: FailedIcon, tone: 'text-madder' },
-  denied: { Icon: DeniedIcon, tone: 'text-saffron' },
-  ended: { Icon: EndedIcon, tone: 'text-mist' },
+  running: { Icon: RunningIcon, tone: 'text-ink', disc: 'bg-ink text-page' },
+  done: { Icon: DoneIcon, tone: 'text-good', disc: 'powder' },
+  failed: { Icon: FailedIcon, tone: 'text-bad', disc: 'bg-bad text-page' },
+  denied: { Icon: DeniedIcon, tone: 'text-warn', disc: 'bg-warn text-page' },
+  ended: { Icon: EndedIcon, tone: 'text-quiet', disc: 'bg-raised text-quiet' },
 } as const
 
-/** The list of actions, newest at the bottom like the conversation. */
+const SPRING = { type: 'spring', stiffness: 260, damping: 26 } as const
+
+/** The list of actions. */
 export function Actions({ actions }: { actions: ActionCard[] }) {
-  const list = useStickToEnd<HTMLDivElement>(actions)
   return (
-    <section aria-labelledby="did" className="flex min-h-0 flex-col justify-end">
-      <h2 id="did" className="pb-2 text-sm font-medium text-mist">
-        Actions
+    <section aria-labelledby="did" data-spot="did" className="flex min-h-40 flex-1 flex-col">
+      <h2 id="did" className="pb-2 text-sm font-semibold text-quiet">
+        What RT did
       </h2>
       {actions.length === 0 ? (
-        <p className="text-mist">Each step RT takes on this PC appears here.</p>
+        <p className="text-quiet">Each step that RT takes on this PC appears here.</p>
       ) : (
-        <div ref={list} data-action-list tabIndex={0} role="group" aria-labelledby="did" className="min-h-0 overflow-y-auto pr-2 fade-top">
-          <ul className="flex flex-col gap-4 py-1">
-            {actions.map((action) => (
-              <Card key={action.id} action={action} />
-            ))}
+        // tabIndex lets keyboard users scroll the list with the arrow keys.
+        <div tabIndex={0} role="group" aria-labelledby="did" className="min-h-0 flex-1 overflow-y-auto rounded-2xl pr-1">
+          <ul>
+            <AnimatePresence initial={false}>
+              {actions.toReversed().map((action, i) => (
+                <Step key={action.id} action={action} newest={i === 0} />
+              ))}
+            </AnimatePresence>
           </ul>
         </div>
       )}
@@ -41,56 +47,63 @@ export function Actions({ actions }: { actions: ActionCard[] }) {
   )
 }
 
-/** One action. The same card changes as its status changes. */
-function Card({ action }: { action: ActionCard }) {
-  const running = action.status === 'running'
+/** One action. The same step changes as its status changes. */
+function Step({ action, newest }: { action: ActionCard; newest: boolean }) {
+  const { tone, disc } = LOOKS[action.status]
   return (
     <motion.li
-      initial={{ opacity: 0, x: 28 }}
-      animate={{ opacity: 1, x: 0 }}
-      transition={{ type: 'spring', stiffness: 260, damping: 28 }}
+      layout="position"
+      initial={{ opacity: 0, x: -28, filter: 'blur(8px)' }}
+      animate={{ opacity: 1, x: 0, filter: 'blur(0px)' }}
+      // A spring swings past its goal, and there is no blur below 0.
+      transition={{ ...SPRING, filter: { duration: 0.25 } }}
+      className="group relative flex gap-3 pb-3"
     >
-      <div aria-hidden className={`h-px ${running ? 'flowing' : 'bg-seam'}`} />
-      <div className="flex items-start gap-3 pt-3">
-        <StatusMark status={action.status} />
-        <div className="min-w-0 flex-1">
-          <p className="wrap-anywhere text-lg leading-snug font-medium">{titleOf(action.tool, action.args)}</p>
-          <p className={`text-sm ${LOOKS[action.status].tone}`}>{STATUS_WORDS[action.status]}</p>
-          {action.result && <p className="mt-1 line-clamp-2 wrap-anywhere text-mist">{action.result}</p>}
-          <Details action={action} />
-        </div>
+      {/* The line that joins the steps. */}
+      <span aria-hidden className="absolute top-9 bottom-0 left-4 w-px bg-seam group-last:hidden" />
+      <span
+        aria-hidden
+        className={`grid size-8 shrink-0 place-items-center rounded-full transition-colors duration-500 ${
+          newest || action.status !== 'done' ? disc : 'bg-raised text-quiet'
+        }`}
+      >
+        <Icon name={drawingOf(action.tool, action.args)} className="size-4" />
+      </span>
+      <div className="min-w-0 flex-1 pt-1">
+        <p className="leading-snug font-medium wrap-anywhere">{titleOf(action.tool, action.args)}</p>
+        <p className={`flex items-center gap-1 text-sm ${tone}`}>
+          <StatusMark status={action.status} />
+          {STATUS_WORDS[action.status]}
+          <time className="ml-auto text-quiet tabular-nums">{clockAt(action.at)}</time>
+        </p>
+        {/* A reason why something did not work must not hide behind "Details". */}
+        {action.result && (newest || action.status !== 'done') && (
+          <p className="line-clamp-2 text-sm wrap-anywhere text-quiet">{action.result}</p>
+        )}
+        <details className="text-sm text-quiet">
+          <summary className="w-fit cursor-pointer rounded-md hover:text-ink">Details</summary>
+          <pre className="mt-1 max-h-48 overflow-auto rounded-2xl bg-well p-3 font-exact text-xs whitespace-pre-wrap wrap-anywhere">
+            {`${action.tool} ${JSON.stringify(action.args, null, 2)}`}
+            {action.result && `\n\n${action.result}`}
+          </pre>
+        </details>
       </div>
     </motion.li>
   )
 }
 
-/** The status icon. It pops in again each time the status changes, to draw the eye. While the action
- *  runs, the orb looks for data-running and sends its letters here. */
+/** The status icon. It pops in again each time the status changes, to draw the eye. */
 export function StatusMark({ status }: { status: ActionCard['status'] }) {
   const { Icon, tone } = LOOKS[status]
   return (
     <motion.span
       key={status}
-      data-running={status === 'running' || undefined}
       initial={{ scale: 0.4, opacity: 0 }}
       animate={{ scale: 1, opacity: 1 }}
       transition={{ type: 'spring', stiffness: 500, damping: 22 }}
-      className={`mt-0.5 shrink-0 ${tone}`}
+      className={`shrink-0 ${tone}`}
     >
-      <Icon className={`size-5 ${status === 'running' ? 'animate-spin' : ''}`} />
+      <Icon className={`size-4 ${status === 'running' ? 'animate-spin' : ''}`} />
     </motion.span>
-  )
-}
-
-/** The exact action, arguments and full result, folded away until someone wants them. */
-function Details({ action }: { action: ActionCard }) {
-  return (
-    <details className="mt-1 text-sm text-mist">
-      <summary className="w-fit cursor-pointer rounded-sm py-0.5 hover:text-ivory">Details</summary>
-      <pre className="mt-1 max-h-48 overflow-auto rounded-sm bg-deep p-3 font-exact text-xs whitespace-pre-wrap wrap-anywhere">
-        {`${action.tool} ${JSON.stringify(action.args, null, 2)}`}
-        {action.result && `\n\n${action.result}`}
-      </pre>
-    </details>
   )
 }

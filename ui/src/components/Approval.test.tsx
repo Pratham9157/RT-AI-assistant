@@ -39,7 +39,7 @@ const pass = (ms: number) => act(() => void vi.advanceTimersByTime(ms))
 /** Show a question that was just asked. */
 function ask(changes: Partial<Question> = {}): void {
   const asked = { ...question, deadline: performance.now() + 30_000, ...changes }
-  act(() => root.render(<Approval key={asked.id} question={asked} others={0} listening={false} demo={false} onAnswer={onAnswer} />))
+  act(() => root.render(<Approval key={asked.id} question={asked} others={0} listening={false} demo={false} groups={[]} onAnswer={onAnswer} />))
 }
 
 beforeEach(() => {

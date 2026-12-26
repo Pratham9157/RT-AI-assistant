@@ -10,7 +10,7 @@ import type { ClientMessage, ProviderName, SettingsShown } from '../events'
 import { AlertIcon, DoneIcon, EndedIcon, SendIcon } from '../icons'
 import { isUsable, moved, PROVIDER_NAMES } from '../settings'
 import type { Edits, Problem } from '../state'
-import { BUTTON, FIELD, Switch } from './controls'
+import { BUTTON, CARD, FIELD, Switch } from './controls'
 
 /** The providers that work with a key. */
 type KeyProvider = Extract<ClientMessage, { type: 'save_key' }>['provider']
@@ -51,21 +51,21 @@ export function AiSettings({ shown, problems, onEdit, onKey }: AiSettingsProps) 
   }
 
   return (
-    <section aria-labelledby="ai-title">
+    <section aria-labelledby="ai-title" className={CARD}>
       <h3 id="ai-title" className="text-2xl font-semibold compact:text-xl">
         AI
       </h3>
       <p className="mt-1 flex items-start gap-2">
-        {usable.length === 0 && <AlertIcon className="mt-0.5 size-5 shrink-0 text-saffron" />}
+        {usable.length === 0 && <AlertIcon className="mt-0.5 size-5 shrink-0 text-warn" />}
         {usable.length === 0
           ? 'No AI is ready yet, so RT cannot answer. Set up any one of these.'
           : `Ready to use: ${usable.join(', then ')}.`}
       </p>
-      <p className="mt-2 text-sm text-mist">
+      <p className="mt-2 text-sm text-quiet">
         RT asks them in this order. If one fails or reaches its limit, the next one continues. Keys are kept in Windows
         Credential Manager.
       </p>
-      <p className="mt-2 text-sm text-mist">
+      <p className="mt-2 text-sm text-quiet">
         A Groq or Gemini key also helps RT understand speech better, because speech is then recognised online instead of
         on this PC.
       </p>
@@ -73,7 +73,7 @@ export function AiSettings({ shown, problems, onEdit, onKey }: AiSettingsProps) 
         {order.map((name, index) => (
           // `layout` lets the rows slide when the order changes, so the eye can follow them.
           <motion.li key={name} layout="position" className="flex gap-3 border-t border-seam py-4 compact:gap-2 compact:py-3">
-            <span aria-hidden className="w-5 shrink-0 text-lg font-medium text-mist tabular-nums compact:w-4 compact:text-base">
+            <span aria-hidden className="w-5 shrink-0 text-lg font-medium text-quiet tabular-nums compact:w-4 compact:text-base">
               {index + 1}
             </span>
             <div className="min-w-0 flex-1">
@@ -105,7 +105,7 @@ export function AiSettings({ shown, problems, onEdit, onKey }: AiSettingsProps) 
                   <SendIcon className="size-4 rotate-180" />
                 </button>
               </div>
-              {ABOUT[name].text && <p className="mt-1 text-sm text-mist">{ABOUT[name].text}</p>}
+              {ABOUT[name].text && <p className="mt-1 text-sm text-quiet">{ABOUT[name].text}</p>}
               {name === 'claude_code' && (
                 <div className="mt-2">
                   <Switch
@@ -142,7 +142,7 @@ function Readiness({ shown, name }: { shown: SettingsShown; name: ProviderName }
   const words = usable ? 'Ready' : shown.ready[name] ? 'Installed, but turned off' : ABOUT[name].missing
   const Icon = usable ? DoneIcon : EndedIcon
   return (
-    <p className={`flex items-center gap-1 text-sm ${usable ? 'text-mint' : 'text-mist'}`}>
+    <p className={`flex items-center gap-1 text-sm ${usable ? 'text-good' : 'text-quiet'}`}>
       <Icon className="size-4 shrink-0" />
       {words}
     </p>
@@ -190,9 +190,9 @@ function KeyField({ provider, address, shown, problems, onKey }: KeyFieldProps) 
 
   return (
     <form onSubmit={submit} className="mt-2">
-      <label htmlFor={id} className="text-sm text-mist">
+      <label htmlFor={id} className="text-sm text-quiet">
         {saved ? `Replace the saved ${name} key. ` : `${name} key. `}
-        Get one at <span className="text-ivory select-all">{address}</span>
+        Get one at <span className="text-ink select-all">{address}</span>
       </label>
       <div className="mt-1 flex gap-2">
         {/* The browser checks `pattern`: the core only accepts keys without spaces, up to 400 characters.

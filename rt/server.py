@@ -23,6 +23,7 @@ from rt.events import (
     Error,
     Event,
     NotebookShown,
+    PcShown,
     SettingsShown,
     StateChanged,
     parse_client_message,
@@ -43,6 +44,7 @@ class Hub:
         self._questions: dict[str, tuple[Approval, float]] = {}  # Open questions and when they expire.
         self._settings: SettingsShown | None = None
         self._notebook: NotebookShown | None = None
+        self._pc: PcShown | None = None
         self._unseen: list[Error] = []  # Problems from while no window was open, such as at the start.
 
     async def emit(self, event: Event) -> None:
@@ -58,6 +60,8 @@ class Hub:
                 self._settings = event
             case NotebookShown():
                 self._notebook = event
+            case PcShown():
+                self._pc = event
             case Error() if not self._windows:
                 self._unseen = [*self._unseen, event][-3:]
         for window in list(self._windows):
@@ -71,7 +75,7 @@ class Hub:
         try:
             # Catch up before joining, so older news cannot arrive after newer news.
             unseen, self._unseen = self._unseen, []
-            for event in (self._state, self._settings, self._notebook, *unseen):
+            for event in (self._state, self._settings, self._notebook, self._pc, *unseen):
                 if event:
                     await window.send_text(event.model_dump_json())
             for question, deadline in list(self._questions.values()):

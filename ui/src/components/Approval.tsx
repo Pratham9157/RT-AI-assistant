@@ -17,6 +17,7 @@ import { nameOfTool } from '../describe'
 import { AlertIcon } from '../icons'
 import type { Question } from '../state'
 import { reveal } from '../text'
+import { Groups } from './Groups'
 import { useStill } from './useStill'
 
 /** Why RT is asking, in plain words. */
@@ -31,12 +32,13 @@ interface ApprovalProps {
   others: number // How many more questions are waiting after this one.
   listening: boolean // True while the microphone is on.
   demo: boolean
+  groups: { name: string; count: number }[] // What sorting a folder would do, see Groups.tsx.
   onAnswer: (id: string, approved: boolean) => void
   children?: ReactNode // The texts for screen readers. They only hear what is inside the open dialog.
 }
 
 /** One question. Give it key={question.id}, so each question starts with a fresh half second. */
-export function Approval({ question, others, listening, demo, onAnswer, children }: ApprovalProps) {
+export function Approval({ question, others, listening, demo, groups, onAnswer, children }: ApprovalProps) {
   const dialog = useRef<HTMLDialogElement>(null)
   const no = useRef<HTMLButtonElement>(null)
   const buttons = useRef<HTMLDivElement>(null)
@@ -85,21 +87,23 @@ export function Approval({ question, others, listening, demo, onAnswer, children
         event.preventDefault()
         answer(false)
       }}
-      className="m-auto flex h-dvh max-h-none w-full max-w-xl flex-col justify-center bg-transparent p-4 text-ivory backdrop:bg-transparent compact:p-0"
+      className="m-auto flex h-dvh max-h-none w-full max-w-xl flex-col justify-center bg-transparent p-4 text-ink backdrop:bg-transparent compact:p-0"
     >
-      {/* The orb moves here and becomes a question mark. In a low window it gives up its place,
+      {/* RT moves here and forms the picture of the action, in amber. It gives up its place first,
           because seeing the exact values matters more. */}
-      <div data-orb-slot aria-hidden className="h-52 min-h-24 shrink compact:hidden [@media(max-height:639px)]:hidden" />
-      <div className="flex min-h-0 flex-col gap-4 rounded-lg border border-thread bg-raised p-6 compact:h-full compact:justify-end compact:gap-2 compact:rounded-none compact:border-0 compact:p-3">
+      <div data-orb-slot aria-hidden className="h-52 min-h-24 shrink-[99] compact:hidden [@media(max-height:639px)]:hidden" />
+      <div className="relative flex min-h-0 flex-col gap-4 rounded-4xl border border-seam bg-plate p-6 shadow-[0_30px_60px_-24px_#000] compact:h-full compact:justify-end compact:gap-2 compact:rounded-none compact:border-0 compact:p-3">
+        {/* Light runs around the edge, but nothing in here ever moves. See useStill.ts for the reason. */}
+        <span aria-hidden className="trail compact:hidden" />
         <div>
           <h2 id="ask-title" className="flex items-center gap-2 text-2xl leading-tight font-semibold compact:text-lg">
-            <AlertIcon className="size-6 shrink-0 text-saffron compact:size-5" />
+            <AlertIcon className="size-6 shrink-0 text-warn compact:size-5" />
             Allow RT to do this?
           </h2>
-          {demo && <p className="mt-1 text-sm text-saffron">Demo: nothing will really happen.</p>}
-          {/* The label under the orb is covered now, and the user must always know this. */}
-          {listening && <p className="mt-1 text-sm text-saffron">Listening. Say “yes, do it” or “no”.</p>}
-          {others > 0 && <p className="mt-1 text-sm text-mist">{others} more to answer after this one.</p>}
+          {demo && <p className="mt-1 text-sm text-warn">Demo: nothing will really happen.</p>}
+          {/* The label of the window is covered now, and the user must always know this. */}
+          {listening && <p className="mt-1 text-sm text-warn">Listening. Say “yes, do it” or “no”.</p>}
+          {others > 0 && <p className="mt-1 text-sm text-quiet">{others} more to answer after this one.</p>}
         </div>
 
         <ScrollToSee>
@@ -108,11 +112,13 @@ export function Approval({ question, others, listening, demo, onAnswer, children
             <p className="text-lg font-medium compact:hidden">{nameOfTool(question.tool)}</p>
             <Exact tool={question.tool} args={args} />
           </div>
-          <p id="ask-reason" className="mt-3 text-mist compact:mt-2 compact:text-sm">
+          <p id="ask-reason" className="mt-3 text-quiet compact:mt-2 compact:text-sm">
             {REASONS[question.reason] ?? 'RT needs your permission for this action.'}
             {/* A note lasts, so the user must know that this yes counts for more than one moment. */}
             {question.tool === 'remember' && ' The AI then gets this note with every request from now on, without this warning.'}
           </p>
+          {/* Below the reason, or in a low window it would push a warning out of sight. */}
+          <Groups groups={groups} />
         </ScrollToSee>
 
         {/* In a small window this stays at the bottom, so "No" is exactly where Stop was. "Yes" is on
@@ -122,7 +128,7 @@ export function Approval({ question, others, listening, demo, onAnswer, children
             type="button"
             disabled={expired}
             onClick={(event) => click(event, true)}
-            className={`${ready} min-h-12 rounded-md border border-saffron px-6 text-lg font-semibold text-saffron hover:bg-saffron/15 disabled:border-thread disabled:text-mist compact:min-h-10 compact:px-4 compact:text-base`}
+            className={`${ready} min-h-13 rounded-full border border-warn px-7 text-lg font-semibold text-warn hover:bg-warn/15 disabled:border-edge disabled:text-quiet compact:min-h-10 compact:px-4 compact:text-base`}
           >
             Yes, do it
           </button>
@@ -131,7 +137,7 @@ export function Approval({ question, others, listening, demo, onAnswer, children
             ref={no}
             type="button"
             onClick={(event) => click(event, false)}
-            className={`${ready} col-span-2 min-h-12 rounded-md bg-ivory px-4 text-lg font-semibold text-dye hover:bg-white compact:min-h-10 compact:text-base`}
+            className={`${ready} col-span-2 min-h-13 rounded-full bg-ink px-4 text-lg font-semibold text-page hover:bg-white compact:min-h-10 compact:text-base`}
           >
             No
           </button>
@@ -145,12 +151,12 @@ export function Approval({ question, others, listening, demo, onAnswer, children
 /** The action's real name and every argument, exactly as the core sent them. */
 function Exact({ tool, args }: { tool: string; args: [string, unknown][] }) {
   return (
-    <dl className="mt-2 flex flex-col gap-2 rounded-md bg-deep p-3 font-exact text-sm">
+    <dl className="mt-2 flex flex-col gap-2 rounded-2xl bg-well p-4 font-exact compact:p-3 text-sm">
       <Row name="action" value={tool} />
       {args.map(([name, value]) => (
         <Row key={name} name={name} value={typeof value === 'string' ? value : JSON.stringify(value, null, 2)} />
       ))}
-      {args.length === 0 && <p className="text-mist">No other details.</p>}
+      {args.length === 0 && <p className="text-quiet">No other details.</p>}
     </dl>
   )
 }
@@ -159,14 +165,14 @@ function Exact({ tool, args }: { tool: string; args: [string, unknown][] }) {
 function Row({ name, value }: { name: string; value: string }) {
   return (
     <div>
-      <dt className="text-xs text-mist">{name}</dt>
+      <dt className="text-xs text-quiet">{name}</dt>
       <dd className="isolate-text whitespace-pre-wrap wrap-anywhere">
         {value === '' ? (
-          <span className="text-mist">(empty)</span>
+          <span className="text-quiet">(empty)</span>
         ) : (
           reveal(value).map((piece, i) =>
             piece.hidden ? (
-              <mark key={i} className="bg-saffron/25 text-saffron">
+              <mark key={i} className="bg-warn/25 text-warn">
                 {piece.text}
               </mark>
             ) : (
@@ -206,7 +212,7 @@ function ScrollToSee({ children }: { children: ReactNode }) {
         <button
           type="button"
           onClick={() => area.current!.scrollBy({ top: area.current!.clientHeight * 0.8, behavior: 'smooth' })}
-          className="mt-1 rounded-sm border border-saffron/60 px-2 py-1 text-sm font-medium text-saffron hover:bg-saffron/15"
+          className="mt-1 rounded-full border border-warn/60 px-3 py-1 text-sm font-medium text-warn hover:bg-warn/15"
         >
           There is more below. Show it.
         </button>
@@ -221,7 +227,7 @@ function TimeLeft({ secondsLeft, total }: { secondsLeft: number; total: number }
     secondsLeft > 0 ? `${secondsLeft} s left. No answer means no.` : 'Time is up, so the answer is no.'
   return (
     <div>
-      <p className="text-sm text-mist tabular-nums">{words}</p>
+      <p className="text-sm text-quiet tabular-nums">{words}</p>
       <progress aria-hidden max={total} value={Math.max(0, secondsLeft)} className="time-bar mt-1 block h-1 w-full" />
       {/* Read aloud only twice, because a voice counting every second would hide everything else. */}
       <p role="status" className="sr-only">

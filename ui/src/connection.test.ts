@@ -113,10 +113,10 @@ test('closing stops reconnecting', () => {
 
 test('the demo shows every state and event type, and never connects', async () => {
   link = startDemo(listener, '')
-  await vi.advanceTimersByTimeAsync(120_000)
+  await vi.advanceTimersByTimeAsync(180_000)
   const events = listener.onEvent.mock.calls.map(([event]) => event)
   expect(new Set(events.map((e) => e.type))).toEqual(
-    new Set(['state', 'message', 'action', 'approval', 'notebook', 'approval_closed', 'level', 'provider', 'error', 'settings']),
+    new Set(['state', 'message', 'action', 'approval', 'notebook', 'approval_closed', 'level', 'provider', 'error', 'settings', 'pc']),
   )
   expect(new Set(events.filter((e) => e.type === 'state').map((e) => e.state))).toEqual(
     new Set(['idle', 'listening', 'thinking', 'acting', 'asking', 'speaking']),

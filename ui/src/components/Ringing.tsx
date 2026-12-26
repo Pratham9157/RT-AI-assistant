@@ -46,10 +46,10 @@ export function Ringing({ reminders, compact, covered, connected, rest, send }: 
       tabIndex={-1}
       aria-label="Reminders that rang"
       initial={{ opacity: 0, y: -20 }}
-      animate={{ opacity: covered ? 0.25 : 1, y: 0 }} // It steps back behind a question.
+      animate={{ opacity: covered ? 0.1 : 1, y: 0 }} // It steps back behind a question.
       transition={{ type: 'spring', stiffness: 260, damping: 24 }}
       // It may shrink and scroll, so in a very low window it never pushes Stop out at the bottom.
-      className="mx-auto max-h-[40dvh] min-h-0 [@media(max-height:639px)]:max-h-[28dvh] w-full max-w-2xl overflow-y-auto rounded-lg border border-thread bg-raised compact:mt-1 compact:max-h-none!"
+      className="mx-auto max-h-[40dvh] min-h-0 [@media(max-height:639px)]:max-h-[28dvh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-seam bg-plate shadow-[0_24px_50px_-20px_#000] compact:mt-1 compact:max-h-none!"
     >
       <ul className="divide-y divide-seam">
         {shown.map((each) => (
@@ -84,8 +84,8 @@ interface RangProps {
 }
 
 const CHOICE =
-  'flex min-h-10 items-center gap-2 rounded-md border px-4 font-semibold compact:min-h-8 compact:px-3 compact:text-sm ' +
-  'disabled:border-seam disabled:bg-transparent disabled:text-thread'
+  'flex min-h-10 items-center gap-2 rounded-full border px-4 font-semibold compact:min-h-8 compact:px-3 compact:text-sm ' +
+  'disabled:border-seam disabled:bg-transparent disabled:text-edge'
 
 /** One reminder: its words, its time, and the two choices. */
 function Rang({ reminder, missed, when, compact, more, ready, disabled, onDone, onLater }: RangProps) {
@@ -97,9 +97,9 @@ function Rang({ reminder, missed, when, compact, more, ready, disabled, onDone, 
         <motion.span
           animate={{ rotate: [0, -22, 18, -12, 7, 0] }}
           transition={{ duration: 1, delay: 0.15 }}
-          className="mt-0.5 shrink-0 origin-top"
+          className="powder grid size-11 shrink-0 origin-top place-items-center rounded-2xl compact:size-8 compact:rounded-xl"
         >
-          <BellIcon className="size-6 compact:size-5" />
+          <BellIcon className="size-6 compact:size-4.5" />
         </motion.span>
         <div className="min-w-0 flex-1">
           <p
@@ -112,20 +112,20 @@ function Rang({ reminder, missed, when, compact, more, ready, disabled, onDone, 
           >
             {reminder.text}
           </p>
-          <p className="flex flex-wrap gap-x-2 text-mist tabular-nums compact:text-sm">
-            {missed && <span className="font-semibold text-ivory">Missed</span>}
+          <p className="flex flex-wrap gap-x-2 text-quiet tabular-nums compact:text-sm">
+            {missed && <span className="font-semibold text-ink">Missed</span>}
             {when}
           </p>
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-2 compact:w-full">
-        <p className="flex-1 text-sm text-mist">{more > 0 && `${more} more`}</p>
+        <p className="flex-1 text-sm text-quiet">{more > 0 && `${more} more`}</p>
         <button
           type="button"
           disabled={disabled}
           aria-describedby={id}
           onClick={onLater}
-          className={`${CHOICE} ${ready} border-thread hover:bg-dye`}
+          className={`${CHOICE} ${ready} border-edge hover:bg-raised`}
         >
           In 10 minutes
         </button>
@@ -134,7 +134,7 @@ function Rang({ reminder, missed, when, compact, more, ready, disabled, onDone, 
           disabled={disabled}
           aria-describedby={id}
           onClick={onDone}
-          className={`${CHOICE} ${ready} border-ivory bg-ivory text-dye hover:bg-white`}
+          className={`${CHOICE} ${ready} border-ink bg-ink text-page hover:bg-white`}
         >
           <DoneIcon className="size-4" />
           Done

@@ -22,8 +22,9 @@ from rt.config import (
 def test_settings_survive_saving_and_loading(tmp_path):
     """What is saved is what is loaded, and no temporary file is left behind."""
     path = tmp_path / "RT" / "settings.json"
-    save_settings(Settings(claude_code_enabled=True, provider_order=["ollama"]), path)
-    assert load_settings(path) == Settings(claude_code_enabled=True, provider_order=["ollama"])
+    chosen = Settings(claude_code_enabled=True, provider_order=["ollama"], colours="moonlight")
+    save_settings(chosen, path)
+    assert load_settings(path) == chosen
     assert [p.name for p in path.parent.iterdir()] == ["settings.json"]
 
 

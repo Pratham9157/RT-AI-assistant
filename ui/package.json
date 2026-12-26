@@ -1,6 +1,6 @@
 {
   "name": "rt-window",
-  "description": "RT's window: the letter orb, the conversation, action cards and approvals.",
+  "description": "RT's window: the living grains, the conversation, the controls and the approvals.",
   "private": true,
   "license": "MIT",
   "type": "module",

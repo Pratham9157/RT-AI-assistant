@@ -31,6 +31,7 @@ export function pretendSettings(send: (event: RtEvent) => void, kind: string) {
           ],
       pictures_enabled: false,
       start_with_windows: false,
+      colours: 'gulal',
     },
     ready: { claude_code: true, gemini: !newUser, groq: false, xai: false, ollama: false },
     recorded_words: newUser ? [] : ['દોસ્ત'],

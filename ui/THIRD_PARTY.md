@@ -5,13 +5,29 @@ Everything here is bundled, so the window works offline. The full licence texts 
 
 | Part | Version | Used for | Licence | Source |
 |---|---|---|---|---|
-| Anek Latin, Anek Gujarati, Anek Devanagari | npm packages 5.3.1, 5.3.1, 6.0.0 | All text and the orb's letters | SIL Open Font License 1.1 | <https://github.com/EkType/Anek>, files from `@fontsource-variable/anek-*` |
+| Anek Latin, Anek Gujarati, Anek Devanagari | npm packages 5.3.1, 5.3.1, 6.0.0 | All text | SIL Open Font License 1.1 | <https://github.com/EkType/Anek>, files from `@fontsource-variable/anek-*` |
 | React, React DOM | 19 | The interface | MIT | <https://github.com/facebook/react> |
-| Motion | 15 | Card and message animations | MIT | <https://github.com/motiondivision/motion> |
+| Motion | 15 | Animations of everything except RT's grains | MIT | <https://github.com/motiondivision/motion> |
 | Tailwind CSS | 4 | Styles, generated during the build | MIT | <https://github.com/tailwindlabs/tailwindcss> |
 
 Exact values in approvals use Cascadia Mono or Consolas, which come with Windows and are not bundled.
 
-**Copied components: none.** The orb, icons and all components were written for this project. The
-design references could not be opened on 2026-12-25: motion-primitives.com refused the request,
-ui.watermelon.sh was not found, and haikei.app showed an expired-domain notice.
+## Adapted components
+
+The ideas and parts of the code of these components come from two open-source collections. Each one was
+rewritten for RT: real buttons and sliders, keyboard use, names for screen readers, reduced motion, and no
+extra packages. Their licence texts are in `public/licences/` too.
+
+| In RT (`src/components/`) | Adapted from | Collection, licence |
+|---|---|---|
+| `AnimatedText.tsx` | Text Scramble, Text Effect, Sliding Number | [Motion Primitives](https://github.com/ibelick/motion-primitives), MIT |
+| `Dock.tsx` | Dock | Motion Primitives |
+| `Examples.tsx` | Infinite Slider | Motion Primitives |
+| `Orbit.tsx` | Spinning Text | Motion Primitives |
+| `.trail` in `src/style.css`, around a question | Border Trail | Motion Primitives |
+| `Dial.tsx` | Rotary Knob, Brightness Slider | [Watermelon UI](https://github.com/WatermelonCorp/watermelon-platform), MIT |
+| `MyDay.tsx` | Card Stack, Workflow Button | Watermelon UI |
+| `AiPicker.tsx`, and the glowing text box in `CommandBar.tsx` | AI Input | Watermelon UI |
+| `Tabs.tsx` | Fluid Tabs | Watermelon UI |
+
+RT's grains, waves, drawings and icons were made for this project.

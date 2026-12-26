@@ -1,6 +1,7 @@
 """Tests that only RT's own window can connect to the local server."""
 
 import asyncio
+from typing import get_args
 
 import pytest
 from fastapi.testclient import TestClient
@@ -12,9 +13,11 @@ from rt.events import (
     ApprovalClosed,
     Error,
     NotebookShown,
+    PcShown,
     SendText,
     SettingsShown,
     StateChanged,
+    UsePc,
 )
 from rt.server import REFUSED, Hub, create_app
 
@@ -84,14 +87,19 @@ def test_window_catches_up_with_settings_and_early_problems(server):
         await client.hub.emit(Error(text="No microphone."))
         await client.hub.emit(shown)
         await client.hub.emit(NotebookShown(notes=[], reminders=[]))
+        await client.hub.emit(PcShown(volume=5, muted=True, brightness=None, battery=80, charging=False))
 
     asyncio.run(earlier())
-    for expected in (["state", "settings", "notebook", "error"], ["state", "settings", "notebook"]):
+    everything = ["state", "settings", "notebook", "pc"]
+    for expected in ([*everything, "error"], everything):
         with client.websocket_connect(WS, headers={"origin": ORIGIN}) as window:
             window.send_json(HELLO)
-            assert [window.receive_json()["type"] for _ in expected] == expected
+            # The answer to this comes last, so a missing message fails the test instead of blocking it.
             window.send_json({"type": "stop"})
-            assert window.receive_json() == {"type": "state", "state": "thinking"}  # Nothing more was sent.
+            got = [window.receive_json()["type"]]
+            while (message := window.receive_json()) != {"type": "state", "state": "thinking"}:
+                got.append(message["type"])
+            assert got == expected
 
 
 @pytest.mark.parametrize("headers", [{}, {"origin": "https://evil.example"}, {"origin": "null"}])
@@ -141,7 +149,10 @@ def test_wrong_secret_is_refused(server, first):
 
 
 @pytest.mark.parametrize("bad", ["not json", '{"type":"run"}', '{"type":"text","text":""}',
-                                 '{"type":"stop","extra":1}'])  # fmt: skip
+                                 '{"type":"stop","extra":1}',
+                                 '{"type":"use_pc","tool":"delete_file","args":{"path":"C:\\\\a.txt"}}',
+                                 '{"type":"use_pc","tool":"run_command","args":{"command":"dir"}}',
+                                 '{"type":"use_pc","tool":"power","args":{"action":"restart"}}'])  # fmt: skip
 def test_bad_messages_do_not_break_the_connection(server, bad):
     """A bad message gets an error, and the next good one still works."""
     client, received = server
@@ -153,3 +164,10 @@ def test_bad_messages_do_not_break_the_connection(server, bad):
         window.send_json({"type": "stop"})
         assert window.receive_json()["type"] == "state"
     assert len(received) == 1
+
+
+def test_the_window_can_start_only_these_actions():
+    """They run without a question, so a longer list needs a decision and not only a changed line."""
+    allowed = set(get_args(UsePc.model_fields["tool"].annotation))
+    dials = {"set_volume", "mute", "set_brightness", "media_control"}
+    assert allowed == dials | {"open_app", "open_website", "take_screenshot", "lock_pc"}

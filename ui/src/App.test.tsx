@@ -11,10 +11,12 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { Link, Listener } from './connection'
 import type { ClientMessage } from './events'
 
-// The pretend media query. App.tsx asks for it as soon as it is loaded.
+// The pretend media query. App.tsx asks for it as soon as it is loaded. Other questions, such as whether
+// the user wants less movement, are always answered with no.
 const query = vi.hoisted(() => {
   const query = { rule: '', matches: false, changed: () => {} }
   window.matchMedia = (rule) => {
+    if (!rule.includes('width')) return { matches: false, addEventListener() {}, removeEventListener() {} } as unknown as MediaQueryList
     query.rule = rule
     return {
       get matches() {
@@ -26,7 +28,7 @@ const query = vi.hoisted(() => {
   }
   return query
 })
-vi.mock('./orb/Orb', () => ({ Orb: () => null })) // jsdom cannot draw the orb.
+vi.mock('./orb/Orb', () => ({ Orb: () => null })) // jsdom cannot draw the animation.
 const { App } = await import('./App')
 const { startDemo } = await import('./demo')
 

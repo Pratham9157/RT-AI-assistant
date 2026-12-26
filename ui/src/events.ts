@@ -4,7 +4,7 @@
  * This file mirrors rt/events.py, which is the definition both sides follow. Change them together.
  */
 
-/** What RT is doing right now. The orb has a different look for each one. */
+/** What RT is doing right now. The animation has a different shape for each one. */
 export type RtState = 'idle' | 'listening' | 'thinking' | 'acting' | 'asking' | 'speaking'
 
 /** Arguments of an action, exactly as the core sent them. */
@@ -87,7 +87,11 @@ export interface Settings {
   routines: Routine[] // At most 10.
   pictures_enabled: boolean // Whether RT may send a picture of a window to an AI. It still asks each time.
   start_with_windows: boolean
+  colours: Colours
 }
+
+/** The sets of colours for the window. style.css defines them. */
+export type Colours = 'gulal' | 'peacock' | 'moonlight'
 
 /** Several things the user wants with one short phrase. Only the window can change these. */
 export interface Routine {
@@ -138,6 +142,16 @@ export interface NotebookShown {
   reminders: Reminder[] // In the order of their time.
 }
 
+/** What the dials show. Sent when the window connects, and whenever one of these values changes. */
+export interface PcShown {
+  type: 'pc'
+  volume: number | null // 0 to 100. Null on a PC without speakers.
+  muted: boolean
+  brightness: number | null // Null if Windows cannot change the brightness of this screen.
+  battery: number | null // Null on a PC without a battery.
+  charging: boolean
+}
+
 /** Every message the core can send. */
 export type RtEvent =
   | StateChanged
@@ -151,11 +165,26 @@ export type RtEvent =
   | SettingsShown
   | Recording
   | NotebookShown
+  | PcShown
 
 // ---------- Window -> core ----------
 
 /** The core's own limit on typed text. Longer text would be refused, so the window checks first. */
 export const MAX_TEXT = 4000
+
+/**
+ * The actions that a dial or the dock can start without the AI. The core accepts only these, and
+ * they pass its safety gate like every other action.
+ */
+export type HandTool =
+  | 'set_volume'
+  | 'mute'
+  | 'set_brightness'
+  | 'media_control'
+  | 'open_app'
+  | 'open_website'
+  | 'take_screenshot'
+  | 'lock_pc'
 
 /** Every message the window can send, after the first one with the secret. */
 export type ClientMessage =
@@ -164,6 +193,7 @@ export type ClientMessage =
   | { type: 'listen' }
   | { type: 'stop' }
   | { type: 'resize'; small: boolean } // The small window stays above other apps.
+  | { type: 'use_pc'; tool: HandTool; args: Record<string, number | boolean | string> }
   | { type: 'open_settings' }
   | { type: 'save_settings'; settings: Settings }
   | { type: 'save_key'; provider: 'gemini' | 'groq' | 'xai'; key: string } // An empty key removes it.
@@ -186,6 +216,7 @@ const KNOWN: Record<RtEvent['type'], true> = {
   settings: true,
   recording: true,
   notebook: true,
+  pc: true,
 }
 
 /**

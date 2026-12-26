@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, TypeAdapter
 from rt.config import ProviderName, Settings, WakeWord
 from rt.notebook import Note, Reminder
 
-# What RT is doing right now. The orb has a different look for each one.
+# What RT is doing right now. The window shows a different shape for each one.
 State = Literal["idle", "listening", "thinking", "acting", "asking", "speaking"]
 
 
@@ -65,7 +65,7 @@ class ApprovalClosed(BaseModel):
 
 
 class Level(BaseModel):
-    """Loudness of the microphone or RT's voice, from 0 to 1. It makes the orb move."""
+    """Loudness of the microphone or RT's voice, from 0 to 1. It makes RT's grains move."""
 
     type: Literal["level"] = "level"
     value: float
@@ -121,6 +121,17 @@ class NotebookShown(BaseModel):
     reminders: list[Reminder]
 
 
+class PcShown(BaseModel):
+    """What the dials in the window show. Sent to each new window, and whenever one of them changes."""
+
+    type: Literal["pc"] = "pc"
+    volume: int | None  # 0 to 100. None on a PC without speakers.
+    muted: bool
+    brightness: int | None  # None if Windows cannot change the brightness of this screen.
+    battery: int | None  # None on a PC without a battery.
+    charging: bool
+
+
 Event = (
     StateChanged
     | Message
@@ -133,6 +144,7 @@ Event = (
     | SettingsShown
     | Recording
     | NotebookShown
+    | PcShown
 )
 
 
@@ -177,6 +189,27 @@ class ResizeWindow(_FromWindow):
 
     type: Literal["resize"]
     small: bool
+
+
+class UsePc(_FromWindow):
+    """The user turned a dial or pressed a button of the dock. No AI is involved.
+
+    Only the actions named here can be started this way. They still pass the safety gate, which also
+    checks the arguments.
+    """
+
+    type: Literal["use_pc"]
+    tool: Literal[
+        "set_volume",
+        "mute",
+        "set_brightness",
+        "media_control",
+        "open_app",
+        "open_website",
+        "take_screenshot",
+        "lock_pc",
+    ]
+    args: dict[str, int | bool | str]
 
 
 class OpenSettings(_FromWindow):
@@ -241,6 +274,7 @@ ClientMessage = (
     | Listen
     | Stop
     | ResizeWindow
+    | UsePc
     | OpenSettings
     | SaveSettings
     | SaveKey

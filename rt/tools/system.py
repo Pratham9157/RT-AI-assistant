@@ -362,6 +362,35 @@ def media_control(action: Literal["play_pause", "next", "previous"]) -> str:
     return "Pressed the media key."
 
 
+def dials() -> dict[str, int | bool | None]:
+    """Read what the dials in the window show. Not an action, because the AI has no use for it.
+
+    A PC can lack each of these: speakers, a built-in screen, a battery. Then its value is None.
+    """
+    volume, muted, brightness = None, False, None
+    # The sound system and Windows' settings have many error types, and all mean "not here".
+    with contextlib.suppress(Exception):
+        speakers = _speakers()
+        volume, muted = round(speakers.GetMasterVolumeLevelScalar() * 100), bool(speakers.GetMute())
+    with contextlib.suppress(Exception):
+        brightness = _brightness()
+    battery = psutil.sensors_battery()
+    return {
+        "volume": volume,
+        "muted": muted,
+        "brightness": brightness,
+        "battery": round(battery.percent) if battery else None,
+        "charging": bool(battery and battery.power_plugged),
+    }
+
+
+def _brightness() -> int | None:
+    """Return the brightness of the built-in screen, or None if there is no such screen."""
+    _start_com()
+    screens = comtypes.client.CoGetObject(r"winmgmts:\\.\root\WMI").InstancesOf("WmiMonitorBrightness")
+    return next((int(screen.Properties_["CurrentBrightness"].Value) for screen in screens), None)
+
+
 # ---------- Looking at the PC ----------
 
 

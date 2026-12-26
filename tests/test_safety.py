@@ -46,7 +46,7 @@ def ran(monkeypatch):
     return log
 
 
-def use_gate(calls, on_approval=None, timeout=1.0, turn=None):
+def use_gate(calls, on_approval=None, timeout=1.0, turn=None, quiet=False):
     """Run some requests through a new gate. Returns the results and every event sent."""
 
     async def go():
@@ -61,7 +61,7 @@ def use_gate(calls, on_approval=None, timeout=1.0, turn=None):
 
         gate = SafetyGate(emit, timeout)
         shared = turn or Turn()
-        return [await gate.run(name, args, shared) for name, args in calls], events
+        return [await gate.run(name, args, shared, quiet) for name, args in calls], events
 
     return asyncio.run(go())
 
@@ -292,3 +292,21 @@ def test_actions_need_unique_names_and_descriptions(ran):
 
     with pytest.raises(ValueError, match="both named"):
         tool(Risk.SAFE)(look)
+
+
+def test_quiet_only_hides_the_card_of_a_harmless_action(ran):
+    """A dial needs no card. But nobody can use this to hide a real change, a question or a problem."""
+    assert use_gate([("look", {})], quiet=True)[1] == []
+    assert ran == [("look", "here")]
+    _, events = use_gate([("set_volume", {"percent": 5})], quiet=True)  # Marked CHANGES in this file.
+    assert [each.status for each in events] == ["running", "done"]
+    _, events = use_gate([("delete", {"path": "a"})], timeout=0.05, quiet=True)
+    assert [each.type for each in events] == ["approval", "approval_closed", "action"]
+
+    @tool(Risk.SAFE)
+    def broken():
+        """Fail."""
+        raise OSError("no speakers")
+
+    _, events = use_gate([("broken", {})], quiet=True)
+    assert [(each.status, each.result) for each in events] == [("failed", "OSError: no speakers")]

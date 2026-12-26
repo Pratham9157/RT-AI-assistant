@@ -87,8 +87,12 @@ class SafetyGate:
         self._timeout = timeout
         self._waiting: dict[str, asyncio.Future[bool]] = {}  # Questions that have no answer yet.
 
-    async def run(self, name: str, raw_args: dict[str, Any], turn: Turn) -> ToolResult:
-        """Run one requested action, or explain to the AI why it did not run."""
+    async def run(self, name: str, raw_args: dict[str, Any], turn: Turn, quiet: bool = False) -> ToolResult:
+        """Run one requested action, or explain to the AI why it did not run.
+
+        `quiet` is for the dials in the window: the user sees the dial move, so a card for each small
+        step would only be in the way. A problem is always reported, and so is anything not marked SAFE.
+        """
         # 1. Only actions we wrote can run.
         tool = TOOLS.get(name)
         if tool is None:
@@ -106,6 +110,7 @@ class SafetyGate:
         call_args = {field: getattr(checked, field) for field in type(checked).model_fields}
         shown_args = checked.model_dump(mode="json")
 
+        quiet = quiet and tool.risk is Risk.SAFE
         call_id = uuid.uuid4().hex
         reason = self._reason_to_ask(tool, turn)
 
@@ -132,7 +137,8 @@ class SafetyGate:
         # 5. Run it, reporting progress. The turn is marked before running, because even an
         #    error message can contain text from a web page.
         turn.tainted = turn.tainted or tool.untrusted_output
-        await self._emit(Action(id=call_id, tool=name, args=shown_args, status="running"))
+        if not quiet:
+            await self._emit(Action(id=call_id, tool=name, args=shown_args, status="running"))
         try:
             if inspect.iscoroutinefunction(tool.run):
                 output = await tool.run(**call_args)
@@ -148,7 +154,8 @@ class SafetyGate:
             return await self._failed(tool, call_id, shown_args, error)
 
         text = "Done." if output is None else str(output)
-        await self._emit(Action(id=call_id, tool=name, args=shown_args, status="done", result=text))
+        if not quiet:
+            await self._emit(Action(id=call_id, tool=name, args=shown_args, status="done", result=text))
         return ToolResult(True, text, tool.untrusted_output)
 
     async def _failed(self, tool: Tool, call_id: str, args: dict[str, Any], error: Exception) -> ToolResult:

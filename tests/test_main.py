@@ -83,6 +83,8 @@ def test_all_parts_are_connected(monkeypatch, tmp_path):
     monkeypatch.setattr("rt.voice.wake.recorded_words", list)  # Not the ones of whoever runs this test.
     monkeypatch.setattr(main.Core, "show_window", lambda self: log.append("window"))
     monkeypatch.setattr(main.Core, "chime", lambda self: log.append("chime"))
+    dials = {"volume": 37, "muted": False, "brightness": None, "battery": None, "charging": False}
+    monkeypatch.setattr(main.Core, "dials", lambda self: dials)
 
     async def talk(core):
         """Act as the window."""
@@ -99,6 +101,7 @@ def test_all_parts_are_connected(monkeypatch, tmp_path):
 
             await window.send(json.dumps({"type": "hello", "token": core.url.split("token=")[1]}))
             await until("notebook", lambda e: e["reminders"][0]["text"] == "Call Meera")
+            await until("pc", lambda e: e["volume"] == 37)
             await window.send(json.dumps({"type": "text", "text": "Please remember where I park"}))
             await until("notebook", lambda e: [note["text"] for note in e["notes"]] == ["I park on level 3"])
             await until("message", lambda e: e["text"] == "I will remember that.")

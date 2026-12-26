@@ -744,3 +744,67 @@ First the problem was measured with public recordings of real people. The old ru
 - **Not checked:** the owner's own voice and microphone, and Hindi or Gujarati words by real people, because
   the recordings were in English. Three different words said one after another are learned as one word
   in about 3 of 100 cases.
+
+## 36. A new look, and controls to touch: 2026-12-26 14:55
+
+The owner found RT's look plain. Three mock-ups with a theme (a cartoon, a film cockpit, a kite festival)
+were rejected, and a calm one was "way too basic". They wanted the advanced, moving components of the sites they
+had named, not the style of those sites. A fifth mock-up, with living grains and real controls, was liked. This
+entry builds it into RT, as version 0.3.0.
+
+| File, in order | What changed | Why |
+|---|---|---|
+| `rt/events.py`, `ui/src/events.ts` | New messages: `PcShown` to the window, `UsePc` from it | A dial must show the real volume, and be able to change it |
+| `rt/tools/system.py` | `dials()` reads volume, brightness and battery | |
+| `rt/safety.py` | `quiet`: a safe action can run without a card | Turning the dial would fill the list with a card for each step |
+| `rt/app.py`, `rt/__main__.py`, `rt/server.py` | Does what the user does by hand, looks at the dials every 3 seconds, and tells new windows | The keyboard can change the volume too |
+| `rt/config.py`, `ui/src/settings.ts` | A setting for the colours | |
+| `ui/src/shapes.ts` (new), `icons.tsx` | Each drawing is a line of text, used as an icon and as a shape for the grains | So the small icon and the big shape always match |
+| `ui/src/orb/points.ts`, `shaders.ts`, `engine.ts`, `Orb.tsx` | RT's middle, written again. Each grain has a spring that pulls it to its place | A new state only changes the places, so every change becomes a stream |
+| `ui/src/orb/glyphs.ts` | Deleted | The drifting letters are gone |
+| `ui/src/style.css` | Three sets of colours, and the moving lights. Each colour is named after its job | |
+| `ui/src/state.ts`, `text.ts`, `time.ts` | When each action began, the state of the PC, and a clock. The sorting of words for the old letters is gone | |
+| `ui/src/components/Dial.tsx`, `useHand.ts`, `ControlsSide.tsx` | New. Volume, music, brightness, and what RT did | |
+| `ui/src/components/MyDay.tsx` | New. Clock, battery, pile of reminders, routine buttons, notes | |
+| `ui/src/components/Dock.tsx`, `AiPicker.tsx`, `Examples.tsx`, `Orbit.tsx`, `Tabs.tsx`, `Colours.tsx`, `AnimatedText.tsx` | New. The dock, the choice of AI, gliding examples, circling words, tabs, colours, moving text | |
+| `ui/src/components/Groups.tsx`, `Approval.tsx` | If RT looked at the folder first, the question shows how many files of each kind there are | "Organise folder" alone says little |
+| `ui/src/App.tsx`, and the other components | The new layout: three parts side by side, tabs, or the small window | |
+| `ui/src/demo.ts`, `demoSettings.ts`, `demoPc.ts` (new) | The demo turns the volume, tidies a folder and runs routines on a pretend PC | |
+| `ui/public/icon.svg`, `rt/icon.ico` | A new icon: the ribbon that the grains form at rest | The old one had the old colours |
+| `ui/package.json`, `rt/voice/audio.py`, `rt/voice/speaker.py` | Comments that spoke of the old letters | |
+| `ui/THIRD_PARTY.md`, `ui/public/licences/` | Names each part adapted from Motion Primitives and Watermelon UI, with their licences | Both are MIT, which asks for this |
+| `tests/`, `ui/src/*.test.*`, `ui/layout.test.mjs` | New tests, and the new layout border at 1080 pixels | |
+| `docs/PLAN.md`, `README.md`, `ui/screenshots/`, `pyproject.toml`, `.claude/agents/ui-engineer.md` | The new design. All pictures taken again, as JPEG, because grains make PNG files large | |
+
+- **How the grains work:** the processor moves up to 7,200 points, and the graphics chip draws all of them in one
+  call. A second call draws the background. A drawing is
+  turned into points by walking along its lines. Written words are painted on a hidden sheet, and each
+  painted dot becomes a place. So RT can form any word in any of the three scripts.
+- **Learned: use what a site offers, not how it looks.** The owner's first message had named the sites. Reading
+  it again earlier would have saved four mock-ups.
+- **Learned: a strict page blocks more than expected.** One mode of the animation library adds its own styles to
+  the page, which RT's rules against foreign code forbid. RT uses another mode.
+- **Found by the tests:** while the Notebook slid in from below, a reminder's button passed under the place of "Yes" for
+  a moment, in the smallest window. Now it comes from above.
+- **Found by looking:** in two colour sets, white drawings on pale buttons were hard to see. A click on a volume
+  dial that jumps to a value can be very loud, so turning is relative. Asking the browser for each point of a line made
+  the picture stand still for a tenth of a second, so RT asks for every tenth point and works out the others.
+- **Found by the security review,** and fixed, each with a test:
+  - Before RT sorts a folder, the question shows how many files there are. In a low window these numbers pushed the warning
+    "that text could try to trick RT" out of sight. Now they come after it. They could also be hours old. Now only
+    a look that belongs to the same request counts.
+  - The window comes forward by itself when a reminder rings or RT hears its name. A click at that moment could start a routine or lock the PC.
+    Now such clicks do not count, as in a question. A click on the ticks of the dial set the volume at once, up
+    to 100%. Now the dial only turns.
+  - Stop did not reach actions that were started by hand, and moved down when a reminder rang.
+  - If Windows could not tell the volume, the AI's whole request failed. Now one loop looks at the dials, and
+    nothing waits for it.
+- **Found by the quality review:** after a click in the dock, RT's next answer began with a check mark, because the window took the
+  click for its result. Rules were also broken on purpose, one at a time, to see whether a test notices. Eight
+  had no such test, and now each one has.
+- **Measured** in a hidden browser on the owner's PC: 60 pictures a second at 1280 x 800, 1920 x 1080 and in the small window.
+- **Checked:** 826 tests of the core, 92 of the window and 7 of its layout in a real browser. The real server and the new window
+  worked together with a pretend PC. A program used every control like a hand would, and an accessibility checker
+  (axe) found nothing on 11 screens.
+- **Not checked:** the window with the owner's real AI and voice, a PC without a graphics chip, and screen readers by a
+  person who uses one.

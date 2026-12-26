@@ -1,7 +1,7 @@
-/** Tests for text handling: finding hidden characters, detecting scripts, and splitting phrases. */
+/** Tests for text handling: finding hidden characters, detecting scripts, and naming actions. */
 import { expect, test } from 'vitest'
 import { titleOf } from './describe'
-import { phrasesOf, reveal, scriptOf } from './text'
+import { reveal, scriptOf } from './text'
 
 /** Join the pieces back together, with hidden ones in angle brackets. */
 const shown = (text: string) => reveal(text).map((p) => (p.hidden ? `<${p.text}>` : p.text)).join('')
@@ -33,15 +33,6 @@ test('the main script is found, also in mixed sentences', () => {
   expect(scriptOf('Chrome खोलो')).toBe('deva')
   expect(scriptOf('Open Chrome')).toBe('latn')
   expect(scriptOf('42')).toBe('latn')
-})
-
-test('phrases break between words and after sentences', () => {
-  expect(phrasesOf('हो गया। पुरानी रिपोर्ट अब रीसायकल बिन में है।')).toEqual([
-    'हो गया।',
-    'पुरानी रिपोर्ट अब रीसायकल',
-    'बिन में है।',
-  ])
-  expect(phrasesOf('   ')).toEqual([])
 })
 
 test('actions get plain titles, and unknown ones still make sense', () => {

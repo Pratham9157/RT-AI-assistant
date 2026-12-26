@@ -3,7 +3,8 @@
  *
  * A question appears by itself, where the user may be about to click something else. So "Yes" must
  * never be where Stop, the microphone, Send, the size button or a reminder's buttons are, and a click
- * must not count in the first half second. Other tests have no layout, so they cannot notice this.
+ * must not count in the first half second. And Stop must stay in its place when something appears.
+ * Other tests have no layout, so they cannot notice this.
  *
  * Run `npm run build` first, then `npm run test:layout`. It uses the Microsoft Edge that belongs to
  * Windows, without showing it. The demo needs no server: its files are read from the folder.
@@ -19,8 +20,8 @@ const SOURCE = fileURLToPath(new URL('src/', import.meta.url))
 const GUARD = 500 // As in useStill.ts, in milliseconds.
 
 // Every width with every height. 304 x 281 is the inside of RT's smallest window, 364 x 401 of its
-// always-on-top one. The layout changes at 560 x 480 and at a width of 1024.
-const WIDTHS = [304, 364, 559, 560, 800, 1023, 1024, 1280, 1920]
+// always-on-top one. The layout changes at 560 x 480 and at a width of 1080.
+const WIDTHS = [304, 364, 559, 560, 800, 1079, 1080, 1280, 1920]
 const HEIGHTS = [281, 401, 479, 480, 560, 639, 640, 800, 1080]
 
 let browser
@@ -32,14 +33,20 @@ before(async () => {
 })
 after(() => browser?.close())
 
-/** Open the demo with five reminders that rang and an open question. */
-async function ask(width, height) {
+/** Open the demo. main.tsx lists what `kind` can be. */
+async function open(kind, width, height) {
   const page = await browser.newPage({ viewport: { width, height } })
   await page.route('**/*', (route) => {
     const { pathname } = new URL(route.request().url())
     return route.fulfill({ path: BUILT + (pathname === '/' ? 'index.html' : pathname) })
   })
-  await page.goto('http://localhost/?demo=question')
+  await page.goto(`http://localhost/?demo=${kind}`)
+  return page
+}
+
+/** Open the demo with five reminders that rang and an open question. */
+async function ask(width, height) {
+  const page = await open('question', width, height)
   await page.getByRole('alertdialog').waitFor()
   await page.getByText('In 10 minutes').first().waitFor({ state: 'attached' })
   return page
@@ -134,4 +141,29 @@ for (const [width, height] of [[1280, 800], [364, 401]]) {
       await page.close()
     }
   })
+}
+
+test('Stop stays where it is when a reminder rings', async () => {
+  const pages = await Promise.all(['', 'ringing'].map((kind) => open(kind, 1280, 800)))
+  await pages[1].getByText('In 10 minutes').first().waitFor()
+  const moved = []
+  for (const width of WIDTHS) {
+    for (const height of HEIGHTS) {
+      const places = []
+      for (const page of pages) {
+        await page.setViewportSize({ width, height })
+        places.push(JSON.stringify(await page.evaluate(measureStop)))
+      }
+      if (places[0] !== places[1]) moved.push(`${width} x ${height}: from ${places[0]} to ${places[1]}`)
+    }
+  }
+  assert.deepEqual(moved, [])
+  for (const page of pages) await page.close()
+})
+
+/** Runs in the page: the place of Stop, after a resize. */
+async function measureStop() {
+  for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame)
+  const { x, y } = document.querySelector('[aria-label^="Stop RT"]').getBoundingClientRect()
+  return [Math.round(x), Math.round(y)]
 }

@@ -2,7 +2,7 @@
  * Everything the window knows, and how each message from the core changes it.
  *
  * It is one pure function, so every rule here can be tested without a browser. Loudness is left
- * out on purpose: it changes many times a second and goes straight to the orb.
+ * out on purpose: it changes many times a second and goes straight to the animation.
  */
 import type {
   Action,
@@ -10,6 +10,7 @@ import type {
   Level,
   Message,
   NotebookShown,
+  PcShown,
   Provider,
   Recording,
   Reminder,
@@ -23,8 +24,11 @@ import { titleOf } from './describe'
 /** `refused` means the core rejected this window's secret, so trying again cannot work. */
 export type Connection = 'connecting' | 'open' | 'lost' | 'refused' | 'demo'
 
-/** `ended` is added by the window: RT stopped before this action reported a result. */
-export type ActionCard = Omit<Action, 'status'> & { status: Action['status'] | 'ended' }
+/**
+ * One action. `ended` is added by the window: RT stopped before this action reported a result. `at` is
+ * when it began, on the performance.now() clock, and `key` counts together with the keys of the lines.
+ */
+export type ActionCard = Omit<Action, 'status'> & { status: Action['status'] | 'ended'; at: number; key: number }
 
 /** An open question. `deadline` is on the performance.now() clock, which cannot jump. */
 export type Question = Approval & { deadline: number }
@@ -56,9 +60,12 @@ export interface WindowState {
   edits: Edits // Shown on top of `settings` for a moment. See settingsNow.
   recording: Recording | null // The newest news about recording a wake word.
   notebook: NotebookShown | null // All notes and reminders, exactly as the core sent them last.
+  pc: PcShown | null // Volume, brightness and battery, exactly as the core sent them last.
   screen: Screen
   announcements: Announcement[]
-  nextKey: number // Gives each line, problem and announcement its own number.
+  nextKey: number // Gives each line, action, problem and announcement its own number.
+  since: number // The next number at the moment when RT was idle last. Everything from it on belongs to this request.
+  calls: number // How often RT began to listen. The window comes forward by itself then.
 }
 
 /** Everything that can change the state: the core, the connection, or the user. */
@@ -85,9 +92,12 @@ export const START: WindowState = {
   edits: {},
   recording: null,
   notebook: null,
+  pc: null,
   screen: null,
   announcements: [],
   nextKey: 1,
+  since: 1,
+  calls: 0,
 }
 
 // Limits, so a window left open for days does not slow down.
@@ -120,6 +130,12 @@ export function settingsNow({ settings, edits }: WindowState): SettingsShown | n
 /** The reminders that rang and wait until the user puts them away, the oldest one first. */
 export function ringingOf({ notebook }: Pick<WindowState, 'notebook'>): Reminder[] {
   return notebook?.reminders.filter((each) => each.rang) ?? []
+}
+
+/** The newest action of the present request, or null if RT has not begun one. */
+export function newestAction({ actions, since }: Pick<WindowState, 'actions' | 'since'>): ActionCard | null {
+  const newest = actions.at(-1)
+  return newest && newest.key >= since ? newest : null
 }
 
 /** Add something for the screen reader to say. */
@@ -178,12 +194,14 @@ export function reduce(state: WindowState, input: Input): WindowState {
 function applyEvent(state: WindowState, event: Exclude<RtEvent, Level>, now: number): WindowState {
   switch (event.type) {
     case 'state': {
-      const next = { ...state, rt: event.state }
+      // A new request begins when RT stops being idle. What the user did by hand before that is not its result.
+      const next = { ...state, rt: event.state, since: state.rt === 'idle' ? state.nextKey : state.since }
       // The core reports how each action ended, but that message can get lost while the window
       // reconnects. Idle means nothing is running, so no card may keep spinning.
-      if (event.state === 'idle') next.actions = endRunning(state.actions)
+      if (event.state === 'idle') return { ...next, actions: endRunning(state.actions), since: state.nextKey }
       // Always say when the microphone is on, because that matters for privacy.
-      return event.state === 'listening' && state.rt !== 'listening' ? announce(next, 'Listening') : next
+      if (event.state !== 'listening' || state.rt === 'listening') return next
+      return announce({ ...next, calls: state.calls + 1 }, 'Listening')
     }
     case 'message': {
       const lines = [...state.lines, { ...event, key: state.nextKey }].slice(-MAX_LINES)
@@ -193,9 +211,9 @@ function applyEvent(state: WindowState, event: Exclude<RtEvent, Level>, now: num
     case 'action': {
       const known = state.actions.some((a) => a.id === event.id)
       const actions = known
-        ? state.actions.map((a) => (a.id === event.id ? event : a))
-        : [...state.actions, event].slice(-MAX_ACTIONS)
-      const next = { ...state, actions }
+        ? state.actions.map((a) => (a.id === event.id ? { ...a, ...event } : a))
+        : [...state.actions, { ...event, at: now, key: state.nextKey }].slice(-MAX_ACTIONS)
+      const next = { ...state, actions, nextKey: state.nextKey + 1 }
       if (event.status === 'running') return next
       return announce(next, `${titleOf(event.tool, event.args)}: ${STATUS_WORDS[event.status]}`)
     }
@@ -216,6 +234,8 @@ function applyEvent(state: WindowState, event: Exclude<RtEvent, Level>, now: num
     }
     case 'recording':
       return { ...state, recording: event }
+    case 'pc':
+      return { ...state, pc: event }
     case 'notebook': {
       // The core sends the whole list after every change and every reconnect. Only a reminder that did
       // not ring here before is news. The same one can ring again later, and then its time is different.

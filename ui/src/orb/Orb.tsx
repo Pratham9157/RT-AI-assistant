@@ -1,93 +1,91 @@
 /**
- * Puts the orb on the page and decides which words it spells, and when.
+ * Puts RT's animation on the page, and tells it what to form and where grains fly.
  *
- * The canvas covers the whole window behind everything else, so letters can fly from the orb to an
- * action card. Screen readers skip it: the label under the orb says the same thing in words.
+ * The canvas covers the whole window behind everything else, so grains can fly from RT to any part of
+ * it. Screen readers skip it: the words on the page say the same thing.
  */
 import { useEffect, useRef, useState, type RefObject } from 'react'
-import type { Line } from '../state'
-import { phrasesOf } from '../text'
-import { createOrb, type Look, type Places } from './engine'
-import { FONT } from './glyphs'
+import { spotOf, type Shape } from '../shapes'
+import type { ActionCard, Line } from '../state'
+import { createOrb, type Find, type Look } from './engine'
+import { FONT } from './points'
 
 export type OrbHandle = NonNullable<ReturnType<typeof createOrb>>
 
-/** Find the space reserved for the orb, and the mark on the running action's card. */
-function measure(): Places {
-  // An open approval has its own space, which comes later in the page and so wins. A hidden space
-  // has no width and does not count.
-  const slot = [...document.querySelectorAll('[data-orb-slot]')].findLast((el) => el.clientWidth > 0)
-  const list = document.querySelector('[data-action-list]')?.getBoundingClientRect()
-  const mark = [...document.querySelectorAll('[data-running]')].at(-1)?.getBoundingClientRect() ?? null
-  // Ignore a card that has been scrolled out of its list.
-  const visible = mark && (!list || (mark.bottom > list.top && mark.top < list.bottom))
-  return { slot: slot?.getBoundingClientRect() ?? new DOMRect(0, 0, innerWidth, innerHeight), target: visible ? mark : null }
+/** Find the space reserved for RT. */
+const slot: Find = () =>
+  // An open approval has its own space, which comes later in the page and so wins. A hidden space has
+  // no width and does not count.
+  [...document.querySelectorAll('[data-orb-slot]')].findLast((each) => each.clientWidth > 0)
+
+/** Find a part of the window by its `data-spot`. If it is on another tab, find that tab's button. */
+const spot =
+  (name: string): Find =>
+  () => {
+    const part = document.querySelector(`[data-spot="${name}"]`)
+    if (!part || part.clientWidth > 0) return part
+    return document.querySelector(`[data-tab-of="${part.closest('[data-side]')?.getAttribute('data-side')}"]`)
+  }
+
+/** Make a part of the window light up for a moment. */
+function lightUp(find: Find): void {
+  find()?.animate(
+    [{ filter: 'brightness(1)' }, { filter: 'brightness(1.8) saturate(1.3)' }, { filter: 'brightness(1)' }],
+    { duration: 800, easing: 'ease-out' },
+  )
 }
 
-/** How long to show a phrase: time for the letters to gather, plus about the speed of speech. */
-function timeFor(phrase: string): number {
-  return 1300 + phrase.length * 60
-}
+const RESULT = 2400 // How long a result such as "40%" is shown while RT talks about it, in milliseconds.
 
-/**
- * Choose the phrase to spell right now.
- *
- * What the user said is shown when it arrives. A reply is shown phrase by phrase while RT speaks.
- * shortcut: the timing is estimated, because the core does not say which word is being spoken.
- * Upgrade if rt/events.py ever gains word timings.
- */
-function usePhrase(look: Look, line: Line | undefined): string {
-  const [phrase, setPhrase] = useState('')
-  const seen = useRef(0) // The key of the newest line already handled.
-  const spoken = useRef(0) // The key of the newest line that RT has said aloud.
-  const key = line?.key
-  // RT also speaks when a reminder rings. Then it does not say the newest line again.
-  const voicing = look === 'speaking' && line?.role === 'rt' && line.key !== spoken.current
+/** Show a result for a moment, and then the strands of RT's voice. Other shapes stay. */
+function useBriefly(look: Look, shape: Shape): Shape {
+  const [over, setOver] = useState('')
+  const brief = look === 'speaking' && shape !== '' && shape !== 'icon:no'
   useEffect(() => {
-    if (!line) return
-    // RT stopped speaking, so its words must not start again from the beginning.
-    if (seen.current === line.key && !voicing) return setPhrase('')
-    seen.current = line.key
-    const phrases = phrasesOf(line.text)
-    // RT's reply can arrive before its voice is ready. Until then, show only the first phrase.
-    const total = line.role === 'user' || voicing ? phrases.length : 1
-    let next = 0
-    let timer: ReturnType<typeof setTimeout>
-    /** Show the next phrase, or clear the orb after the last one. */
-    const step = () => {
-      const current = next < total ? phrases[next]! : ''
-      setPhrase(current)
-      next++
-      if (current) timer = setTimeout(step, timeFor(current))
+    if (!brief) return setOver('')
+    const timer = setTimeout(() => setOver(shape), RESULT)
+    return () => clearTimeout(timer)
+  }, [brief, shape])
+  return brief && over === shape ? '' : shape
+}
+
+/** Send grains to whatever an action changed, once it is done. */
+function useFlights(actions: ActionCard[], line: Line | undefined, handle: RefObject<OrbHandle | null>): void {
+  const flown = useRef(new Set<string>())
+  useEffect(() => {
+    for (const { id, status, tool } of actions) {
+      if (status !== 'done' || flown.current.has(id)) continue
+      flown.current.add(id)
+      const goal = spot(spotOf(tool))
+      handle.current?.fly({ to: goal, landed: () => lightUp(goal) })
+      if (tool === 'take_screenshot') handle.current?.burst(2.2)
     }
-    step()
-    return () => {
-      clearTimeout(timer)
-      if (voicing) spoken.current = line.key
-    }
-    // `line` itself is left out: its key already says when it is a different line.
-  }, [key, voicing])
-  return phrase
+  }, [actions, handle])
+
+  // What the user typed or said goes from the text box into RT.
+  const asked = line?.role === 'user' ? line.key : 0
+  useEffect(() => {
+    if (asked) handle.current?.fly({ from: spot('box') })
+  }, [asked, handle])
 }
 
 interface OrbProps {
   look: Look
+  shape: Shape // What the grains form, see shapes.ts.
+  actions: ActionCard[]
   line: Line | undefined // The newest line of conversation.
-  word: string | undefined // Spelled instead of the conversation, while a wake word is recorded.
-  time: string | undefined // Of the reminder that rang, if there is one.
-  layout: string // Changes whenever something appears that moves the orb, so a still orb can redraw.
+  colours: string // The user's choice of colours.
+  layout: string // Changes whenever something appears that moves RT, so a still picture can redraw.
   handle: RefObject<OrbHandle | null> // Gives the app a direct way to report loudness.
 }
 
-/** The orb's canvas. */
-export function Orb({ look, line, word, time = '', layout, handle }: OrbProps) {
+/** The canvas. */
+export function Orb({ look, shape, actions, line, colours, layout, handle }: OrbProps) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const [ready, setReady] = useState<'loading' | 'yes' | 'no'>('loading')
-  const said = usePhrase(look, line)
-  // A reminder shows its time, like a clock, also while RT says it aloud. Everything new comes first.
-  const phrase = word ?? (said || (look === 'ringing' || look === 'speaking' ? time : ''))
+  const shown = useBriefly(look, shape)
 
-  // Start the orb once its fonts are loaded. Otherwise the letters would be drawn in a wrong font.
+  // Start once the fonts are loaded. Otherwise words would be formed in a wrong font.
   useEffect(() => {
     let stopped = false
     const motion = matchMedia('(prefers-reduced-motion: reduce)')
@@ -95,7 +93,7 @@ export function Orb({ look, line, word, time = '', layout, handle }: OrbProps) {
     const follow = () => handle.current?.setCalm(motion.matches)
     void Promise.all(['A', 'अ', 'અ'].map((letter) => document.fonts.load(`700 40px ${FONT}`, letter))).then(() => {
       if (stopped || !canvas.current) return
-      handle.current = createOrb(canvas.current, measure)
+      handle.current = createOrb(canvas.current, slot)
       setReady(handle.current ? 'yes' : 'no')
       follow()
       motion.addEventListener('change', follow)
@@ -108,16 +106,19 @@ export function Orb({ look, line, word, time = '', layout, handle }: OrbProps) {
     }
   }, [handle])
 
-  useEffect(() => handle.current?.show(look, phrase), [look, phrase, ready, handle])
+  useEffect(() => handle.current?.recolour(), [colours, ready, handle])
+  useEffect(() => handle.current?.show(look, shown), [look, shown, ready, handle])
   useEffect(() => handle.current?.refresh(), [layout, handle])
+  useFlights(actions, line, handle)
 
   return (
     <>
-      <canvas ref={canvas} aria-hidden className="pointer-events-none fixed inset-0 h-full w-full" />
-      {/* Without WebGL there is no orb, so show the same idea as still text. */}
+      {ready !== 'no' && <canvas ref={canvas} aria-hidden className="pointer-events-none fixed inset-0 h-full w-full" />}
+      {/* Without WebGL there is no animation, so show the three languages as still text. */}
       {ready === 'no' && (
-        <p aria-hidden className="pointer-events-none fixed inset-x-0 top-1/4 text-center text-6xl">
-          <span className="text-saffron">अ</span> <span className="text-mint">અ</span> A
+        <p aria-hidden className="pointer-events-none fixed inset-x-0 top-1/4 text-center text-6xl font-semibold">
+          <span className="text-grain-2">अ</span> <span className="text-grain-3">અ</span>{' '}
+          <span className="text-grain-4">A</span>
         </p>
       )}
     </>

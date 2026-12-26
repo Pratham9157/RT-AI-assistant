@@ -10,7 +10,7 @@ const DAY = 86_400_000
 const LATE = 5 * 60_000 // From here on, a reminder that rang counts as missed. In milliseconds.
 const NEAR: Record<number, string> = { [-1]: 'Yesterday', 0: 'Today', 1: 'Tomorrow' }
 
-/** Only the time of day: "15:00". The orb spells it while a reminder rings. */
+/** Only the time of day: "15:00". The grains form it while a reminder rings. */
 export function clockOf(at: string): string {
   return at.slice(11, 16)
 }
@@ -38,12 +38,22 @@ export function repeatOf({ at, repeat }: Reminder): string {
   return { never: '', daily: 'Every day', weekdays: 'Monday to Friday', weekly: `Every ${weekday}` }[repeat]
 }
 
+/** The time of day of something that happened, from its place on the performance.now() clock. */
+export function clockAt(moment: number): string {
+  return clockText(new Date(performance.timeOrigin + moment))
+}
+
+/** The hours and minutes of a moment, such as "09:05". */
+export function clockText(date: Date): string {
+  return [date.getHours(), date.getMinutes()].map((part) => String(part).padStart(2, '0')).join(':')
+}
+
 /** The present time. It moves on by itself, so "Tomorrow" becomes "Today" while the window is open. */
-export function useNow(): Date {
+export function useNow(every = 20_000): Date {
   const [now, setNow] = useState(() => new Date())
   useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 20_000)
+    const timer = setInterval(() => setNow(new Date()), every)
     return () => clearInterval(timer)
-  }, [])
+  }, [every])
   return now
 }

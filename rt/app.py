@@ -5,12 +5,14 @@ on its own. This file is the only place that decides what happens when.
 """
 
 import asyncio
+import contextlib
 from collections.abc import Awaitable
 from datetime import datetime, timedelta
-from typing import Protocol
+from typing import Any, Protocol
 
 from rt.config import Settings
 from rt.events import (
+    Action,
     Answer,
     Approval,
     ApprovalClosed,
@@ -21,6 +23,7 @@ from rt.events import (
     Listen,
     Message,
     NotebookShown,
+    PcShown,
     RemoveReminder,
     ResizeWindow,
     SendText,
@@ -28,10 +31,11 @@ from rt.events import (
     State,
     StateChanged,
     Stop,
+    UsePc,
 )
 from rt.language import language_of
 from rt.notebook import Notebook, Reminder
-from rt.safety import SafetyGate, yes_or_no
+from rt.safety import SafetyGate, Turn, yes_or_no
 from rt.server import Hub
 
 # Only these actions can be approved by voice, because one short sentence describes them fully.
@@ -73,6 +77,10 @@ LATE = timedelta(minutes=5)  # From here on, a reminder counts as missed. The sa
 TICK = 1  # Seconds between two looks at the clock.
 AFTER_PROBLEM = 60  # Seconds of rest, or a lasting problem would be told every second.
 MAX_TO_SAY = 3  # More reminders than this are only shown. Hearing a long list helps nobody.
+
+# Actions that turn a dial of the window. The dial itself shows that they worked.
+DIALS = {"set_volume", "change_volume", "mute", "set_brightness", "media_control"}
+LOOK_AT_DIALS = 3  # Seconds between two looks. The keyboard can change the volume too. One takes about 30 ms.
 
 NO_MICROPHONE = (
     "RT could not open the microphone. Check that one is connected, and that Windows allows "
@@ -128,6 +136,9 @@ class PC(Protocol):
     def chime(self) -> None:
         """Play the short sound of a reminder, without waiting for its end."""
 
+    def dials(self) -> dict[str, Any]:
+        """Read the volume, the brightness and the battery, as the fields of PcShown."""
+
 
 def describe_aloud(question: Approval) -> str | None:
     """Describe an action completely in one sentence, or return None if it needs the screen."""
@@ -164,6 +175,10 @@ class App:
         self._to_say: list[Reminder] = []  # Reminders that rang and were not said yet.
         self._saying: str | None = None  # The id of the one being said now.
         self._reminding: asyncio.Task[None] | None = None
+        self._dials: PcShown | None = None  # What the window was told last.
+        self._turned = asyncio.Event()  # Set when a dial was turned, so RT looks at them at once.
+        self._hand = asyncio.Lock()  # Lets what the user does by hand happen in the same order.
+        self._by_hand: set[asyncio.Task[None]] = set()  # Kept here, because Python can drop a forgotten task.
 
     def connect(self, brain: Brain, speaker: Speaker, listener: Listener) -> None:
         """Add the parts that need this object to exist first."""
@@ -183,6 +198,8 @@ class App:
             await self._show(event.state)
             return
         await self._hub.emit(event)
+        if isinstance(event, Action) and event.status == "done" and event.tool in DIALS:
+            self._turned.set()
         if isinstance(event, Approval):
             # Forget anything said before the question. An "okay" from a moment ago is not an answer.
             self._stop_hearing()
@@ -226,6 +243,10 @@ class App:
                 await self.listen()
             case ResizeWindow(small=small):
                 await asyncio.to_thread(self._pc.resize_window, small)  # Waits for the window.
+            case UsePc(tool=tool, args=args):
+                task = asyncio.create_task(self._use_pc(tool, args))
+                self._by_hand.add(task)
+                task.add_done_callback(self._by_hand.discard)
             case ForgetNote(id=note_id):
                 self._notebook.forget(note_id)
             case RemoveReminder(id=reminder_id):
@@ -238,6 +259,30 @@ class App:
                 # First of all, so a shutdown that is counting down cannot win the race.
                 self._pc.cancel_power()
                 await self.stop()
+
+    async def _use_pc(self, tool: str, args: dict[str, Any]) -> None:
+        """Do what the user chose with a dial or the dock. It passes the safety gate like everything else."""
+        async with self._hand:
+            await self.gate.run(tool, args, Turn(), quiet=tool in DIALS)
+            if tool in DIALS:
+                self._turned.set()
+
+    async def keep_dials(self) -> None:
+        """Keep the dials right: look at once after RT or the user turned one, and otherwise regularly.
+
+        Only this loop looks, and nothing waits for it. So a slow answer from Windows cannot hold up a
+        request, and an older look can never replace a newer one.
+        """
+        while True:
+            self._turned.clear()
+            # Windows can fail for a moment, such as while headphones are plugged in. RT then looks again.
+            with contextlib.suppress(Exception):
+                now = PcShown(**await asyncio.to_thread(self._pc.dials))
+                if now != self._dials:
+                    self._dials = now
+                    await self._hub.emit(now)
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._turned.wait(), LOOK_AT_DIALS)
 
     async def on_text(self, text: str) -> None:
         """Handle a typed request. Questions are answered with the buttons, never by typing.
@@ -316,9 +361,11 @@ class App:
         self._to_say.clear()  # The reminders stay in the window.
         self._speaker.stop()
         request = self._request
-        if request and not request.done():
-            request.cancel()
-            await asyncio.gather(request, return_exceptions=True)
+        # Also what the user started by hand and what still waits behind it.
+        running = [task for task in (request, *self._by_hand) if task and not task.done()]
+        for task in running:
+            task.cancel()
+        await asyncio.gather(*running, return_exceptions=True)
         # A request that was cancelled before it began never reported that it ended.
         if self._request is request:
             await self._show("idle")

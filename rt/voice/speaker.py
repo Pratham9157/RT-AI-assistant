@@ -162,7 +162,7 @@ def _windows_voice(piece: Piece, wanted: str) -> np.ndarray:
     if voice is None:
         raise NoVoiceError(piece.language)
 
-    # Speak into memory instead of the speakers, so stopping and the orb work the same way.
+    # Speak into memory instead of the speakers, so stopping and the grains work the same way.
     memory = comtypes.client.CreateObject("SAPI.SpMemoryStream")
     memory.Format.Type = 26  # Windows' number for 24 kHz, 16-bit, mono, which matches VOICE_RATE.
     speaker = comtypes.client.CreateObject("SAPI.SpVoice")

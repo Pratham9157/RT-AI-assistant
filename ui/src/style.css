@@ -1,8 +1,8 @@
 /*
  * The look of RT's window: fonts, colours, and the few styles that Tailwind classes cannot express.
  *
- * The idea: three scripts, three inks, on cloth dyed deep blue. Saffron is Hindi, mint is Gujarati
- * and ivory is English. These colours name a language. They never carry a status by themselves.
+ * The idea: RT is a cloud of coloured powder in a dark room. The room stays quiet, so the light, the
+ * colours and the movement all belong to RT and to the things the user can touch.
  */
 @import 'tailwindcss';
 
@@ -31,26 +31,85 @@
   unicode-range: U+0900-097F, U+200C-200D, U+20B9, U+25CC, U+A8FB;
 }
 
+/* ---------- Colours ----------
+   Each colour is named after its job. These are the values of the set "Gulal", after the powder that
+   is thrown at Holi. The other sets below replace them. */
 @theme {
   --font-sans: 'Anek Latin', 'Anek Gujarati', 'Anek Devanagari', 'Nirmala UI', sans-serif;
   /* For exact values in approvals. These fonts come with Windows and tell 0 from O and 1 from l. */
   --font-exact: 'Cascadia Mono', Consolas, 'Anek Gujarati', 'Anek Devanagari', 'Nirmala UI', monospace;
 
-  --color-dye: #0a1533; /* The page. */
-  --color-deep: #060d22; /* Wells: the text box and exact values. */
-  --color-raised: #14224a; /* The approval panel and hovered buttons. */
-  --color-thread: #7f8db8; /* Borders of controls. 3:1 or more on the page. */
-  --color-seam: #2a3a68; /* Lines that only decorate. */
-  --color-ivory: #f3efe2; /* Main text, and English. */
-  --color-mist: #aeb9d6; /* Quieter text. */
-  --color-saffron: #ffb25b; /* Hindi. */
-  --color-mint: #6fe3b4; /* Gujarati. */
-  --color-madder: #ff9a86; /* Problems. Always with an icon and words. */
+  --color-page: #0b070f;
+  --color-well: #050308; /* Text boxes and exact values, which look sunk in. */
+  --color-plate: #17111d; /* Cards and buttons, which lie on the page. */
+  --color-raised: #241b2c; /* Hovered buttons, menus and tiles. */
+  --color-edge: #8d8198; /* Borders that show where a control is. 3:1 or more on the page. */
+  --color-seam: #30273a; /* Lines that only decorate. */
+  --color-ink: #f7f2f5; /* Main text. */
+  --color-quiet: #b5aabb; /* Quieter text. */
+  --color-accent: #ff6b97; /* The one lively colour of the interface itself. */
+  --color-warn: #ffb224; /* RT asks, warns or listens. */
+  --color-good: #56dd9c; /* It worked. */
+  --color-bad: #ff8f88; /* Problems. Always with an icon and words. */
+  /* RT's own colours, from cool to warm. orb/engine.ts reads them too. */
+  --color-grain-1: #7a2bff;
+  --color-grain-2: #ff2476;
+  --color-grain-3: #ff7a1a;
+  --color-grain-4: #ffd23f;
+  --color-on-powder: #ffffff; /* Drawings on a powder surface, see below. 3:1 or more on both ends. */
+
+  /* From this width on, all three parts of the window fit beside each other. */
+  --breakpoint-roomy: 67.5rem;
+}
+/* The grains of Gulal again, for its sample in the choice of colours while another set is in use. */
+[data-colours='gulal'] {
+  --color-grain-1: #7a2bff;
+  --color-grain-2: #ff2476;
+  --color-grain-3: #ff7a1a;
+  --color-grain-4: #ffd23f;
+}
+[data-colours='peacock'] {
+  --color-page: #04090d;
+  --color-well: #020406;
+  --color-plate: #0b171d;
+  --color-raised: #12262f;
+  --color-edge: #6d8e98;
+  --color-seam: #1b323c;
+  --color-ink: #eff7f6;
+  --color-quiet: #a0b5ba;
+  --color-accent: #2ed3c9;
+  --color-grain-1: #2347ff;
+  --color-grain-2: #0aa5e8;
+  --color-grain-3: #12d6a3;
+  --color-grain-4: #d7f04a;
+  --color-on-powder: #04090d;
+}
+[data-colours='moonlight'] {
+  --color-page: #07080c;
+  --color-well: #030406;
+  --color-plate: #12151d;
+  --color-raised: #1d212d;
+  --color-edge: #838aa3;
+  --color-seam: #292e3e;
+  --color-ink: #f2f4fa;
+  --color-quiet: #a9afc1;
+  --color-accent: #b9c6ff;
+  --color-grain-1: #5b6cff;
+  --color-grain-2: #9db4ff;
+  --color-grain-3: #e6ecff;
+  --color-grain-4: #ffffff;
+  --color-on-powder: #07080c;
 }
 
 /* The small always-on-top layout, chosen by the window's size alone. App.tsx uses the same rule. */
 @custom-variant compact {
   @media (max-width: 559px), (max-height: 479px) {
+    @slot;
+  }
+}
+/* Windows that are not high enough for things that are only nice to have. */
+@custom-variant low {
+  @media (max-height: 719px) {
     @slot;
   }
 }
@@ -61,10 +120,16 @@
   #root {
     height: 100%;
   }
+  html {
+    color-scheme: dark;
+    /* On a very large screen everything grows, because the user sits further away from it. */
+    @media (min-width: 1700px) and (min-height: 950px) {
+      font-size: 118%;
+    }
+  }
   body {
-    /* A pool of lighter dye behind the orb. */
-    background: radial-gradient(ellipse 60% 70% at 50% 42%, #14275a 0%, var(--color-dye) 62%, #081029 100%) fixed;
-    color: var(--color-ivory);
+    background: var(--color-page);
+    color: var(--color-ink);
     font-family: var(--font-sans);
     /* Hindi and Gujarati signs sit above and below the line, so they need extra room. */
     line-height: 1.5;
@@ -72,24 +137,37 @@
   }
   /* One clear focus ring for everything, visible on every background used here. */
   :focus-visible {
-    outline: 2px solid var(--color-saffron);
+    outline: 2px solid var(--color-ink);
     outline-offset: 3px;
   }
   button {
     cursor: pointer;
+    touch-action: manipulation;
   }
   button:disabled {
     cursor: not-allowed;
   }
   * {
     scrollbar-width: thin;
-    scrollbar-color: var(--color-thread) transparent;
+    scrollbar-color: var(--color-edge) transparent;
   }
 }
 
-/* The wide cut of the Latin font, used only for the name and the state label. */
+/* The wide and the narrow cut of the Latin font. */
 @utility wide {
   font-stretch: 125%;
+}
+@utility narrow {
+  font-stretch: 86%;
+}
+
+/* A soft change of colour, from RT's cool colours to its warm ones. */
+@utility powder {
+  background-image: linear-gradient(150deg, var(--color-grain-2), var(--color-grain-1));
+  color: var(--color-on-powder);
+}
+@utility powder-line {
+  background-image: linear-gradient(90deg, var(--color-grain-1), var(--color-grain-2) 50%, var(--color-grain-3));
 }
 
 /* Once a column is scrolled, its lines fade towards the top, which shows that there is more above.
@@ -107,23 +185,126 @@
 }
 @keyframes fade-top {
   to {
-    --fade: 5rem;
+    --fade: 3.5rem;
   }
 }
 
-/* A running card's line: letters keep arriving from the orb, so light keeps moving along it. Only a
-   small strip moves. Animating the line's own background would redraw it every frame, which caused
-   a visible stutter when the first card appeared. */
+/* The examples glide past. The list is on the page twice, so half of its width is one full round. It
+   stops while the pointer or the keyboard is on it, so a moving button never has to be caught. */
+@utility gliding {
+  animation: glide 60s linear infinite;
+  &:hover,
+  &:focus-within {
+    animation-play-state: paused;
+  }
+}
+@keyframes glide {
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+/* RT's colours shine through behind the text box, and turn while RT works or the user types. */
+.halo {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 9999px;
+  filter: blur(16px);
+  opacity: 0.35;
+  transition: opacity 500ms;
+  &::before {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 110%;
+    aspect-ratio: 1;
+    background: conic-gradient(
+      var(--color-grain-1),
+      var(--color-grain-2),
+      var(--color-grain-3),
+      var(--color-grain-4),
+      var(--color-grain-2),
+      var(--color-grain-1)
+    );
+    animation: turn 5s linear infinite paused;
+    transform: translate(-50%, -50%);
+  }
+  &[data-on] {
+    opacity: 0.95;
+    &::before {
+      animation-play-state: running;
+    }
+  }
+}
+@keyframes turn {
+  from {
+    transform: translate(-50%, -50%);
+  }
+  to {
+    transform: translate(-50%, -50%) rotate(1turn);
+  }
+}
+
+/* The sentence that circles RT at rest. */
+@utility circling {
+  animation: circling 60s linear infinite;
+}
+@keyframes circling {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+/* The dot beside the state. It beats while RT is doing something. */
+@utility beating {
+  animation: beat 900ms ease-in-out infinite alternate;
+}
+@keyframes beat {
+  to {
+    transform: scale(1.5);
+  }
+}
+
+/* A light that runs around the edge of a question. The panel itself never moves, because the place of
+   its buttons must not change. After Motion Primitives' "Border Trail", see THIRD_PARTY.md. */
+.trail {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  border: 1.5px solid transparent;
+  mask:
+    linear-gradient(transparent, transparent) padding-box,
+    linear-gradient(#000, #000) border-box;
+  mask-composite: intersect;
+  &::before {
+    content: '';
+    position: absolute;
+    width: 9rem;
+    aspect-ratio: 1;
+    offset-path: rect(0 auto auto 0 round 9rem);
+    background: radial-gradient(circle, var(--color-ink), var(--color-warn) 45%, transparent 72%);
+    animation: trail 6s linear infinite;
+  }
+}
+@keyframes trail {
+  to {
+    offset-distance: 100%;
+  }
+}
+
+/* The line under a running routine. Nobody knows how long it will take, so light keeps moving along it. */
 @utility flowing {
   overflow: hidden;
-  background: var(--color-seam);
   &::after {
     content: '';
     display: block;
     width: 40%;
     height: 100%;
-    background: linear-gradient(90deg, transparent, var(--color-ivory), transparent);
-    animation: flow 1.6s linear infinite;
+    background: linear-gradient(90deg, transparent, var(--color-grain-2), var(--color-grain-3), transparent);
+    animation: flow 1.4s linear infinite;
   }
 }
 @keyframes flow {
@@ -145,7 +326,7 @@
   }
 }
 
-/* Reduced motion: nothing moves or flows. The orb stops by itself, see orb/engine.ts. */
+/* Reduced motion: nothing moves or flows. RT's animation stops by itself, see orb/engine.ts. */
 @media (prefers-reduced-motion: reduce) {
   *,
   ::before,
@@ -161,11 +342,27 @@
   unicode-bidi: isolate;
 }
 
+/* ---------- The volume dial ----------
+   The metal is a cone of light and dark greys, as on a turned knob. */
+.knob {
+  background: conic-gradient(from 20deg, #2c2631, #57505e, #2a242f, #4c4553, #2a242f, #5a5361, #2c2631);
+  box-shadow:
+    0 18px 30px -8px #000,
+    inset 0 1px 1px rgb(255 255 255 / 0.35),
+    inset 0 -2px 4px #000;
+}
+.knob-face {
+  background: radial-gradient(circle at 50% 20%, #262029, #120e15);
+  box-shadow:
+    inset 0 2px 8px #000,
+    0 0 0 1px rgb(255 255 255 / 0.08);
+}
+
 /* The approval's time bar. <progress> is used because its size needs no inline styles. */
 .time-bar {
   appearance: none;
   border: 0;
-  border-radius: 2px;
+  border-radius: 9999px;
   overflow: hidden;
   background: var(--color-seam);
 }
@@ -173,12 +370,13 @@
   background: var(--color-seam);
 }
 .time-bar::-webkit-progress-value {
-  background: var(--color-saffron);
+  background: var(--color-warn);
   transition: inline-size 300ms linear;
 }
 
 /* The loudness meter while a wake word is recorded. It must follow the voice, so it moves faster. */
 .level-bar::-webkit-progress-value {
+  background: linear-gradient(90deg, var(--color-grain-2), var(--color-grain-3), var(--color-grain-4));
   transition-duration: 80ms;
 }
 
@@ -186,29 +384,31 @@
 .switch {
   appearance: none;
   flex-shrink: 0;
-  width: 2.75rem;
-  height: 1.5rem;
-  padding: 2px;
-  border: 1px solid var(--color-thread);
+  width: 3.25rem;
+  height: 1.875rem;
+  padding: 3px;
+  border: 1px solid var(--color-edge);
   border-radius: 9999px;
-  background: var(--color-deep);
+  background: var(--color-well);
   cursor: pointer;
+  transition: background-color 200ms;
   &::before {
     content: '';
     display: block;
     height: 100%;
     aspect-ratio: 1;
     border-radius: 9999px;
-    background: var(--color-thread);
-    transition: transform 150ms;
+    background: var(--color-edge);
+    /* It overshoots a little, like a real switch that snaps into place. */
+    transition: transform 320ms cubic-bezier(0.3, 1.6, 0.5, 1);
   }
   &:checked {
-    border-color: var(--color-ivory);
-    background: var(--color-ivory);
+    border-color: var(--color-ink);
+    background: var(--color-ink);
   }
   &:checked::before {
-    background: var(--color-dye);
-    transform: translateX(1.25rem);
+    background: var(--color-page);
+    transform: translateX(1.375rem);
   }
   &:disabled {
     cursor: not-allowed;

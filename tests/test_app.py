@@ -15,12 +15,14 @@ from rt.events import (
     ForgetNote,
     Listen,
     NotebookShown,
+    PcShown,
     RemoveReminder,
     ResizeWindow,
     SendText,
     SnoozeReminder,
     StateChanged,
     Stop,
+    UsePc,
 )
 from rt.notebook import Notebook
 from rt.safety import Turn
@@ -37,6 +39,7 @@ class Parts:
         self.asked = asyncio.Event()
         self.shown = 0  # How often the window was brought forward.
         self.locked, self.cancelled = False, 0
+        self.volume = 50
 
     async def emit(self, event):
         """Record an event for the window."""
@@ -59,6 +62,10 @@ class Parts:
     def cancel_power(self):
         """Act as Windows cancelling a shutdown."""
         self.cancelled += 1
+
+    def dials(self):
+        """Act as Windows saying how loud the PC is."""
+        return {"volume": self.volume, "muted": False, "brightness": None, "battery": None, "charging": False}
 
     def chime(self):
         """Act as the sound of a reminder."""
@@ -962,3 +969,152 @@ def test_locking_the_pc_cuts_a_reminder_off(monkeypatch):
         assert silent.is_set() and app._reminding.done()
 
     play(steps)
+
+
+# ---------- The dials and the dock ----------
+
+
+@pytest.fixture
+def by_hand(monkeypatch):
+    """Replace the actions behind the dials and the dock, and record what they were asked to do."""
+    monkeypatch.setattr(registry, "TOOLS", {})
+    monkeypatch.setattr("rt.safety.TOOLS", registry.TOOLS)
+    ran = []
+
+    @tool(Risk.SAFE)
+    async def set_volume(percent: int):
+        """Change the volume. A louder one takes longer, so a mix-up of the order would show."""
+        await asyncio.sleep(percent / 2000)
+        ran.parts.volume = percent
+        ran.append(percent)
+
+    @tool(Risk.CHANGES)
+    def open_app(name: str):
+        """Open an app."""
+        ran.append(name)
+
+    class Ran(list):
+        """The list of what ran, which also knows the stand-ins."""
+
+    ran = Ran()
+    return ran
+
+
+def test_a_dial_moves_the_volume_in_order_and_without_cards(by_hand):
+    """Turning a dial sends many values quickly. The last one must win, and none makes a card."""
+
+    async def steps(app, parts):
+        """Turn the dial down quickly."""
+        by_hand.parts = parts
+        for percent in (90, 60, 30):
+            await app.on_message(UsePc(type="use_pc", tool="set_volume", args={"percent": percent}))
+        await asyncio.gather(*app._by_hand)
+
+    parts = play(steps)
+    assert by_hand == [90, 60, 30]
+    assert parts.events == []
+    assert parts.log == []  # No AI and no voice took part.
+
+
+def test_the_dock_shows_a_card(by_hand):
+    """Opening an app is an action like any other, so it appears in the list of what RT did."""
+
+    async def steps(app, parts):
+        """Press a button of the dock."""
+        await app.on_message(UsePc(type="use_pc", tool="open_app", args={"name": "Calculator"}))
+        await asyncio.gather(*app._by_hand)
+
+    parts = play(steps)
+    assert by_hand == ["Calculator"]
+    assert [each.status for each in parts.events] == ["running", "done"]
+
+
+def test_stop_also_stops_what_was_started_by_hand(by_hand):
+    """A user who pressed a wrong button of the dock must be able to stop what still waits."""
+
+    async def steps(app, parts):
+        """Start two slow actions, and stop before the first one is done."""
+        by_hand.parts = parts
+        for percent in (90, 60):
+            await app.on_message(UsePc(type="use_pc", tool="set_volume", args={"percent": percent}))
+        await asyncio.sleep(0.01)
+        await app.on_message(Stop(type="stop"))
+        assert not app._by_hand
+        await asyncio.sleep(0.1)
+
+    play(steps)
+    assert by_hand == []
+
+
+async def until(done):
+    """Wait a moment for something to become true."""
+    for _ in range(400):
+        if done():
+            return
+        await asyncio.sleep(0.005)
+    raise AssertionError("It never became true.")
+
+
+def test_the_window_hears_when_the_volume_changes(monkeypatch):
+    """Someone can use the keys on the keyboard. The window is told once for each change."""
+    monkeypatch.setattr("rt.app.LOOK_AT_DIALS", 0.01)
+
+    async def steps(app, parts):
+        """Change the volume once while RT keeps looking."""
+        looking = asyncio.create_task(app.keep_dials())
+        await until(lambda: parts.events)
+        parts.volume = 20
+        await until(lambda: len(parts.events) == 2)
+        await asyncio.sleep(0.05)  # Several looks without a change.
+        looking.cancel()
+
+    parts = play(steps)
+    assert [each.volume for each in parts.events] == [50, 20]
+    assert all(isinstance(each, PcShown) for each in parts.events)
+
+
+@pytest.mark.parametrize("by", ["the AI", "hand"])
+def test_a_turned_dial_is_shown_at_once(by_hand, by, monkeypatch):
+    """The next regular look is far away, so the dial would move long after RT said so."""
+    monkeypatch.setattr("rt.app.LOOK_AT_DIALS", 60)
+
+    async def steps(app, parts):
+        """Choose another volume."""
+        by_hand.parts = parts
+        looking = asyncio.create_task(app.keep_dials())
+        await until(lambda: parts.events)
+        if by == "hand":
+            await app.on_message(UsePc(type="use_pc", tool="set_volume", args={"percent": 10}))
+        else:
+            await app.on_text("quieter")
+        await until(lambda: [each.volume for each in parts.events if each.type == "pc"] == [50, 10])
+        looking.cancel()
+
+    play(steps, act_on="quieter", action=("set_volume", {"percent": 10}))
+
+
+def test_a_problem_with_the_dials_disturbs_nothing_else(by_hand):
+    """Windows can fail to answer for a moment. The request goes on, and RT looks again later."""
+
+    async def steps(app, parts):
+        """Let the first look fail, and then ask RT for another volume."""
+        by_hand.parts = parts
+        works, looks = parts.dials, []
+
+        def dials():
+            """Fail once, then answer."""
+            looks.append(1)
+            if len(looks) == 1:
+                raise OSError("The speakers are gone")
+            return works()
+
+        parts.dials = dials
+        looking = asyncio.create_task(app.keep_dials())
+        await until(lambda: looks)
+        await app.on_text("quieter")
+        await until(lambda: any(each.type == "pc" for each in parts.events))
+        looking.cancel()
+
+    parts = play(steps, act_on="quieter", action=("set_volume", {"percent": 10}))
+    assert not any(isinstance(each, Error) for each in parts.events)
+    assert next(each for each in parts.events if each.type == "pc").volume == 10

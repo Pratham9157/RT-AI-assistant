@@ -2,7 +2,7 @@
 
 A voice and text assistant that controls a Windows PC. You can talk or type to it in **Hindi, Gujarati and English**, and it answers in the same language. The window itself and its error messages are in English.
 
-![RT opening Chrome after a Gujarati request](ui/screenshots/full-5-acting.png)
+![RT opening Chrome after a Gujarati request](ui/screenshots/full-4-acting.jpg)
 
 | You say | RT does |
 |---|---|
@@ -57,7 +57,7 @@ A Groq or Gemini key should also make RT understand speech better. Without one, 
 - You can also type other wake words in English letters, or record any word in your own voice, in any language. Short words such as "go" work too. You say it three times, and sometimes once more.
 - RT sometimes wakes by mistake, or misses a call. If that happens often, try another word, or record it again in the room where you use it.
 
-![The voice settings: language, spoken replies and wake words](ui/screenshots/settings-full-2-voice.png)
+![The voice settings: language, spoken replies and wake words](ui/screenshots/settings-2-voice.jpg)
 
 ## Let it remember and remind you
 
@@ -65,7 +65,7 @@ A Groq or Gemini key should also make RT understand speech better. Without one, 
 - **Reminders:** once, daily, on weekdays or weekly. RT comes forward, plays a sound and says them. They ring only while RT is open. What you missed rings when it opens again, and RT can open by itself when Windows starts.
 - **Routines:** give several steps one name, such as "Good night: mute the sound, then lock the PC". Start one by saying its name, typing it, or with one click.
 
-![A reminder rings, and the letters show its time](ui/screenshots/full-12-reminder.png)
+![Reminders that rang while RT was closed](ui/screenshots/full-9-reminder.jpg)
 
 The Notebook button, beside Settings, shows all of it, and deletes what you no longer want. Your notes and reminders are in one file on your PC. Your notes and routines go to the AI with every request, so do not store passwords in them.
 
@@ -73,11 +73,26 @@ The Notebook button, beside Settings, shows all of it, and deletes what you no l
 
 RT reads most windows as text. Pictures, games and drawings have none. If you turn on **Let RT see windows** in Settings, RT can send a picture of one window to an AI that can see, and answer questions about it. It asks each time and shows which window it means. So far this was tried only with Claude Code, on a test window.
 
+## Use your hands too
+
+The window is more than a chat:
+
+- **RT itself** is a cloud of coloured grains in the middle. It takes the shape of what RT is doing, and sends grains to whatever it changes.
+- **Controls:** turn the volume dial with the mouse, the wheel or the arrow keys. Set the brightness, and pause or skip music.
+- **My day:** the time, your next reminders, your notes, and a button for each routine.
+- **The dock** opens the browser, YouTube, your files and the calculator, takes a screenshot, or locks the PC. None of this needs an AI.
+- **The name in the text box** shows which AI answers. Click it to prefer another one.
+- **Three sets of colours:** Gulal, Peacock and Moonlight, in Settings, and at the top right of a wide window.
+
+![The colours called Peacock](ui/screenshots/colours-peacock.jpg)
+
+If your PC asks for less movement (Windows Settings > Accessibility > Visual effects), RT keeps still.
+
 ## Keep it beside your work
 
-The first of the three buttons at the top right makes the window small. It then stays in a corner above your other apps, so you always see what RT is doing.
+The button with two arrows at the top right makes the window small. It then stays in a corner above your other apps, so you always see what RT is doing.
 
-![The small window](ui/screenshots/small-1-idle.png)
+![The small window](ui/screenshots/small-1-idle.jpg)
 
 ## Safety
 

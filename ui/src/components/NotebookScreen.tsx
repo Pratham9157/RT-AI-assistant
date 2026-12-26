@@ -8,7 +8,7 @@ import { useId, useRef, useState } from 'react'
 import type { ClientMessage, NotebookShown, Routine } from '../events'
 import { LANG, scriptOf } from '../text'
 import { repeatOf, useNow, whenOf } from '../time'
-import { BUTTON } from './controls'
+import { BUTTON, CARD } from './controls'
 import { Routines } from './Routines'
 import { Screen, type ScreenFrame } from './Screen'
 import { useStill } from './useStill'
@@ -43,7 +43,7 @@ export function NotebookScreen({ notebook, routines, connected, demo, frame, sen
 
   return (
     <Screen {...frame} scroller={scroller} name="Notebook" closing="Close the Notebook" onClose={onClose}>
-      {demo && <p className="text-saffron">Demo: nothing is really saved.</p>}
+      {demo && <p className="text-warn">Demo: nothing is really saved.</p>}
       {/* Without the core nothing can be changed, so the buttons are turned off until it is back. */}
       <fieldset disabled={!connected} className="contents">
         <Part
@@ -91,11 +91,11 @@ function Part({ title, about, example, entries, guard, onDelete }: PartProps) {
   const id = useId()
   const heading = useRef<HTMLHeadingElement>(null)
   return (
-    <section aria-labelledby={id}>
+    <section aria-labelledby={id} className={CARD}>
       <h3 ref={heading} id={id} tabIndex={-1} className="w-fit text-2xl font-semibold compact:text-xl">
         {title}
       </h3>
-      <p className="mt-1 text-sm text-mist">{about}</p>
+      <p className="mt-1 text-sm text-quiet">{about}</p>
       {entries.length === 0 && (
         <p className="mt-3">
           Nothing yet. Say <span lang={LANG[scriptOf(example)]}>“{example}”</span>
@@ -106,8 +106,8 @@ function Part({ title, about, example, entries, guard, onDelete }: PartProps) {
           <li key={entry} className="flex items-start gap-4 border-t border-seam py-3 compact:gap-2">
             <div className="min-w-0 flex-1">
               {when && (
-                <p id={`${id}-${entry}-when`} className="flex flex-wrap gap-x-3 text-sm text-mist">
-                  <span className="font-medium text-ivory tabular-nums">{when}</span>
+                <p id={`${id}-${entry}-when`} className="flex flex-wrap gap-x-3 text-sm text-quiet">
+                  <span className="font-medium text-ink tabular-nums">{when}</span>
                   {repeat}
                 </p>
               )}

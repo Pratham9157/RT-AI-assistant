@@ -153,6 +153,10 @@ class Core:
         with contextlib.suppress(RuntimeError):  # A PC without speakers still shows the reminder.
             winsound.PlaySound("Notification.Reminder", winsound.SND_ALIAS | winsound.SND_ASYNC)
 
+    def dials(self) -> dict[str, int | bool | None]:
+        """Read the volume, the brightness and the battery."""
+        return rt.tools.system.dials()
+
     # ---------- Running ----------
 
     def _make_shortcut(self, hub: Hub, preferences: Preferences) -> Shortcut:
@@ -199,7 +203,9 @@ class Core:
             preferences.start()
             if shortcut:
                 shortcut.start()
-            beside = [asyncio.create_task(brain.warm_up()), asyncio.create_task(app.keep_time())]
+            beside = [
+                asyncio.create_task(job) for job in (brain.warm_up(), app.keep_time(), app.keep_dials())
+            ]
             self._started.set()
             await serving
             for task in beside:
@@ -263,7 +269,7 @@ def run() -> None:
             width=FULL[0],
             height=FULL[1],
             min_size=(320, 320),
-            background_color="#070d24",
+            background_color="#0b070f",
             minimized=chosen.minimised,
         )
         webview.start(icon=str(ICON))  # Returns when the window is closed.

@@ -1,6 +1,5 @@
 /**
- * Small helpers for text in three scripts: which script it is, what might be hiding in it, and how
- * to cut a reply into short phrases for the orb.
+ * Small helpers for text in three scripts: which script it is, and what might be hiding in it.
  */
 
 export type Script = 'deva' | 'gujr' | 'latn'
@@ -60,28 +59,4 @@ function nameOf(char: string): string {
   if (char === '\n') return '↵'
   if (char === '\t') return '⇥'
   return `[U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}]`
-}
-
-/**
- * Cut a message into short phrases that the orb can form one after another.
- *
- * It only breaks between words, so joined Hindi and Gujarati letters are never split.
- */
-export function phrasesOf(text: string, longest = 28): string[] {
-  const phrases: string[] = []
-  let current = ''
-  for (const word of text.split(/\s+/).filter(Boolean)) {
-    if (current && current.length + word.length + 1 > longest) {
-      phrases.push(current)
-      current = ''
-    }
-    current = current ? `${current} ${word}` : word
-    // Pause where a speaker would: after a sentence or a comma. "।" ends a Hindi sentence.
-    if (/[.,!?;:।॥]$/.test(word)) {
-      phrases.push(current)
-      current = ''
-    }
-  }
-  if (current) phrases.push(current)
-  return phrases
 }

@@ -1,7 +1,7 @@
 /** Tests for how each message from the core changes the window. */
 import { expect, test } from 'vitest'
 import { parseEvent, type Action, type Approval, type Level, type Reminder, type RtEvent } from './events'
-import { reduce, START, type Input, type WindowState } from './state'
+import { newestAction, reduce, START, type Input, type WindowState } from './state'
 
 const event = (e: Exclude<RtEvent, Level>, now = 0): Input => ({ kind: 'event', event: e, now })
 const open: Input = { kind: 'connection', connection: 'open', retryAt: null }
@@ -24,6 +24,15 @@ test('the same action id updates the same card', () => {
 test('a card cannot keep running once RT is idle, because the core sends no result after Stop', () => {
   expect(after(open, event(running), event({ type: 'state', state: 'idle' })).actions[0]?.status).toBe('ended')
   expect(after(open, event(running), event({ type: 'state', state: 'thinking' })).actions[0]?.status).toBe('running')
+})
+
+test('what the user did by hand is not taken for the result of the next request', () => {
+  const idle = after(open, event(running), event({ ...running, status: 'done' }))
+  expect(newestAction(idle)?.id).toBe('a')
+  const asked = reduce(idle, event({ type: 'state', state: 'thinking' }))
+  expect(newestAction(asked)).toBeNull()
+  const acting = [event({ ...running, id: 'b' }), event({ type: 'state', state: 'acting' })].reduce(reduce, asked)
+  expect(newestAction(acting)?.id).toBe('b') // Its own actions count, whatever RT does in between.
 })
 
 test('questions wait in order, are not doubled, and close by id', () => {

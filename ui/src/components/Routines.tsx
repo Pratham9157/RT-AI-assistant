@@ -8,7 +8,7 @@ import { useId, useRef, useState, type SyntheticEvent } from 'react'
 import type { Routine } from '../events'
 import { MOST_ROUTINES, routineProblem } from '../settings'
 import { LANG, scriptOf } from '../text'
-import { BUTTON, FIELD } from './controls'
+import { BUTTON, CARD, FIELD } from './controls'
 import type { Guard } from './NotebookScreen'
 
 interface RoutinesProps {
@@ -32,11 +32,11 @@ export function Routines({ routines, editing, guard, onEditing, onSave, onRun }:
   }
 
   return (
-    <section aria-labelledby="routines-title">
+    <section aria-labelledby="routines-title" className={CARD}>
       <h3 ref={heading} id="routines-title" tabIndex={-1} className="w-fit text-2xl font-semibold compact:text-xl">
         Routines
       </h3>
-      <p className="mt-1 text-sm text-mist">
+      <p className="mt-1 text-sm text-quiet">
         Several things that RT does when you say or type one name. It still asks before anything risky.
       </p>
       {routines.length === 0 && <p className="mt-3">Nothing yet. Add one below, and then say its name, such as “Good night”</p>}
@@ -61,7 +61,7 @@ export function Routines({ routines, editing, guard, onEditing, onSave, onRun }:
                   <h4 lang={LANG[scriptOf(routine.name)]} className="text-lg leading-snug font-medium wrap-anywhere compact:text-base">
                     {routine.name}
                   </h4>
-                  <p lang={LANG[scriptOf(routine.steps)]} className="whitespace-pre-wrap wrap-anywhere text-mist compact:text-sm">
+                  <p lang={LANG[scriptOf(routine.steps)]} className="whitespace-pre-wrap wrap-anywhere text-quiet compact:text-sm">
                     {routine.steps}
                   </p>
                 </div>
@@ -111,7 +111,7 @@ export function Routines({ routines, editing, guard, onEditing, onSave, onRun }:
           />
         </div>
       ) : (
-        <p className="border-t border-seam pt-3 text-sm text-mist">
+        <p className="border-t border-seam pt-3 text-sm text-quiet">
           RT can keep {MOST_ROUTINES} routines. Delete one to add another.
         </p>
       )}
@@ -165,7 +165,7 @@ function RoutineForm({ start, others, action, onSave, onCancel, onEscape }: Rout
       }}
       className="flex flex-col"
     >
-      <label htmlFor={`${id}-name`} className="text-sm text-mist">
+      <label htmlFor={`${id}-name`} className="text-sm text-quiet">
         {onCancel ? 'Name' : 'Name of a new routine'}
       </label>
       <input
@@ -178,9 +178,9 @@ function RoutineForm({ start, others, action, onSave, onCancel, onEscape }: Rout
         autoComplete="off"
         aria-describedby={`${id}-problem`}
         // Room below, so the whole form comes into view together with its focused first field.
-        className={`${FIELD} mt-1 scroll-mb-52 placeholder:text-mist/80`}
+        className={`${FIELD} mt-1 scroll-mb-52 placeholder:text-quiet/80`}
       />
-      <label htmlFor={`${id}-steps`} className="mt-2 text-sm text-mist">
+      <label htmlFor={`${id}-steps`} className="mt-2 text-sm text-quiet">
         What RT should do, in your own words
       </label>
       <textarea
@@ -190,9 +190,9 @@ function RoutineForm({ start, others, action, onSave, onCancel, onEscape }: Rout
         onChange={(event) => setSteps(event.target.value)}
         placeholder="Pause the music, set the volume to 20 and lock the PC"
         aria-describedby={`${id}-problem`}
-        className={`${FIELD} field-sizing-content mt-1 min-h-17 resize-none py-1.5 placeholder:text-mist/80`}
+        className={`${FIELD} field-sizing-content mt-1 min-h-17 resize-none py-1.5 placeholder:text-quiet/80`}
       />
-      <p id={`${id}-problem`} role="alert" className="mt-1 text-sm text-madder">
+      <p id={`${id}-problem`} role="alert" className="mt-1 text-sm text-bad">
         {problem}
       </p>
       <div className="mt-1 flex justify-end gap-2">

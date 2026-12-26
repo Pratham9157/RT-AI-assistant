@@ -1,5 +1,6 @@
 /**
- * Tests for Settings, the Notebook and ringing reminders inside the whole window, with a pretend core.
+ * Tests for Settings, the Notebook, ringing reminders and everything that the user can turn or press
+ * beside RT, inside the whole window and with a pretend core.
  *
  * jsdom has no modal dialogs, so a small stand-in remembers which one was opened last. Real focus
  * and stacking therefore need a check in a real browser.
@@ -8,14 +9,15 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { Link, Listener } from '../connection'
-import type { Approval, ClientMessage, NotebookShown, Reminder, RtEvent, SettingsShown } from '../events'
+import type { Approval, ClientMessage, NotebookShown, PcShown, Reminder, RtEvent, SettingsShown } from '../events'
 
 // App.tsx asks for the window's size as soon as it is loaded, which jsdom cannot answer.
 vi.hoisted(() => {
   window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList
 })
-vi.mock('../orb/Orb', () => ({ Orb: () => null })) // jsdom cannot draw the orb.
+vi.mock('../orb/Orb', () => ({ Orb: () => null })) // jsdom cannot draw the animation.
 const { App, CONFIRM_WITHIN } = await import('../App')
+const { TRUST } = await import('./useHand')
 const { GUARD } = await import('./useStill')
 
 const saved: SettingsShown = {
@@ -31,6 +33,7 @@ const saved: SettingsShown = {
     routines: [{ name: 'Good night', steps: 'Lock the PC' }],
     pictures_enabled: false,
     start_with_windows: false,
+    colours: 'gulal',
   },
   ready: { claude_code: true, gemini: false, groq: false, xai: false, ollama: false },
   recorded_words: [],
@@ -47,6 +50,7 @@ const book: NotebookShown = {
   ],
   reminders: [daily],
 }
+const pc: PcShown = { type: 'pc', volume: 60, muted: false, brightness: 50, battery: 80, charging: false }
 const question: Approval = { type: 'approval', id: 'q', tool: 'delete_file', args: {}, reason: 'risky', expires_in: 30 }
 
 let root: Root
@@ -488,6 +492,237 @@ test('an answer that RT cannot do something is marked with words, and others are
     core.onEvent({ type: 'message', role: 'rt', text: 'Chrome is open.', cannot: false })
     core.onEvent({ type: 'message', role: 'rt', text: 'I cannot do this: Call Meera. The reason: RT has no phone.', cannot: true })
   })
-  const lines = [...document.querySelectorAll('li')].map((line) => line.textContent)
+  const lines = [...document.querySelectorAll('[aria-labelledby=said] li')].map((line) => line.textContent)
   expect(lines).toEqual(['RTChrome is open.', 'RTCannot do thisI cannot do this: Call Meera. The reason: RT has no phone.'])
+})
+
+// ---------- Beside RT: dials, the dock, routines, the AI and the colours ----------
+
+/** Start the window as it is after connecting to a PC with a screen, speakers and a battery. */
+function connected(changes: Partial<SettingsShown> = {}): void {
+  open(changes)
+  escape()
+  tell(book, pc)
+  pass(GUARD + 100)
+  sent = []
+}
+const dial = () => document.querySelector<HTMLElement>('[role=slider]')!
+/** Press a key on the volume dial. */
+const key = (name: string) => act(() => void dial().dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true })))
+const loud = () => dial().getAttribute('aria-valuenow')
+
+test('the volume dial follows the hand at once, and the PC gets few messages but always the last value', () => {
+  connected()
+  for (let i = 0; i < 5; i++) key('ArrowUp')
+  expect(loud()).toBe('70')
+  expect(all('use_pc')).toEqual([{ type: 'use_pc', tool: 'set_volume', args: { percent: 62 } }])
+  pass(100)
+  expect(all('use_pc').map(({ args }) => args.percent)).toEqual([62, 70])
+  tell({ ...pc, volume: 62 }) // The answer to the first message comes late. The dial must not jump back.
+  expect(loud()).toBe('70')
+  tell({ ...pc, volume: 70 })
+  pass(TRUST)
+  tell({ ...pc, volume: 30 }) // Now somebody presses the keys of the keyboard.
+  expect(loud()).toBe('30')
+})
+
+test('if the PC does not follow, the dial goes back to the real volume', () => {
+  connected()
+  key('End')
+  expect(loud()).toBe('100')
+  pass(TRUST + 100)
+  expect(loud()).toBe('60')
+})
+
+test('turning the dial of a muted PC turns the sound on first', () => {
+  connected()
+  tell({ ...pc, muted: true })
+  expect(dial().getAttribute('aria-valuetext')).toBe('60%, muted')
+  key('ArrowDown')
+  expect(all('use_pc').map(({ tool, args }) => [tool, args])).toEqual([
+    ['mute', { on: false }],
+    ['set_volume', { percent: 58 }],
+  ])
+})
+
+test('a PC without speakers or its own screen has no dials for them', () => {
+  connected()
+  expect(document.querySelector('[aria-label="Screen brightness"]')).not.toBeNull()
+  tell({ ...pc, volume: null, brightness: null, battery: null })
+  expect(dial()).toBeNull()
+  expect(document.querySelector('[aria-label="Screen brightness"]')).toBeNull()
+})
+
+test('without the core, nothing beside RT can be used', () => {
+  connected()
+  act(() => core.onConnection('lost', 1000))
+  key('ArrowUp')
+  for (const name of ['Mute', 'Browser', 'Lock the PC', 'Start Good night']) expect(control(name).disabled).toBe(true)
+  expect(sent).toEqual([])
+})
+
+test('the dock starts exactly these actions', () => {
+  connected()
+  for (const name of ['Browser', 'YouTube', 'Files', 'Calculator', 'Screenshot', 'Lock the PC']) press(control(name))
+  expect(all('use_pc').map(({ tool, args }) => [tool, ...Object.values(args)])).toEqual([
+    ['open_website', 'https://www.google.com'],
+    ['open_website', 'https://www.youtube.com'],
+    ['open_app', 'File Explorer'],
+    ['open_app', 'Calculator'],
+    ['take_screenshot'],
+    ['lock_pc'],
+  ])
+})
+
+test('a routine starts with one click, shows its present step, and can be stopped', () => {
+  connected()
+  press(control('Start Good night'))
+  expect(all('text')).toEqual([{ type: 'text', text: 'Good night' }])
+  tell({ type: 'message', role: 'user', text: 'Good night' }, { type: 'state', state: 'thinking' })
+  const step = { type: 'action', id: 'a', tool: 'media_control', args: { action: 'play_pause' }, status: 'running', result: '' } as const
+  tell({ type: 'state', state: 'acting' }, step)
+  const area = () => control('End Good night').parentElement!.textContent
+  expect(area()).toContain('Media: play pause')
+  press(control('End Good night')) // Stopping works at once.
+  expect(all('stop')).toHaveLength(1)
+  tell({ type: 'state', state: 'idle' })
+  expect(control('Start Good night').disabled).toBe(false)
+})
+
+test('choosing another AI puts it first and keeps the others behind it', () => {
+  connected({ settings: { ...saved.settings, claude_code_enabled: true }, ready: { ...saved.ready, gemini: true } })
+  tell({ type: 'provider', name: 'Claude Code', note: '' })
+  click('Answered by Claude Code. Choose an AI')
+  expect(control('Groq')).toBeUndefined() // It has no key, so it could not answer.
+  click('Gemini')
+  expect(lastSave()?.provider_order).toEqual(['gemini', 'claude_code', 'groq', 'xai', 'ollama'])
+  expect(control('Answered by Gemini. Choose an AI')).toBeDefined()
+  // If Gemini fails, RT says who really answered, and why.
+  tell({ type: 'provider', name: 'Claude Code', note: 'Gemini reached its limit, so Claude Code is continuing.' })
+  expect(control('Answered by Claude Code. Choose an AI')).toBeDefined()
+  expect(document.body.textContent).toContain('Gemini reached its limit')
+})
+
+test('chosen colours are used at once and saved', () => {
+  connected()
+  expect(document.documentElement.dataset.colours).toBe('gulal')
+  act(() => document.querySelector<HTMLInputElement>('input[aria-label=Peacock]')!.click())
+  expect(document.documentElement.dataset.colours).toBe('peacock')
+  expect(lastSave()).toEqual({ ...saved.settings, colours: 'peacock' })
+  tell({ ...saved, settings: { ...saved.settings, colours: 'moonlight' } }) // Chosen in Settings of another window.
+  pass(CONFIRM_WITHIN)
+  expect(document.documentElement.dataset.colours).toBe('moonlight')
+})
+
+test('the question about a folder shows what RT counted there, and nothing for another folder', () => {
+  connected()
+  const look = {
+    type: 'action', id: 'p', tool: 'preview_organise_folder', args: { folder: 'C:\\A' }, status: 'done',
+    result: 'Images: 9 (a.png)\nHackers: 4 (b.txt)\nDocuments: 1 (Images: 5 (c.pdf)',
+  } as const
+  const ask = (folder: string): Approval => ({ ...question, id: folder, tool: 'organise_folder', args: { folder } })
+  const dialog = () => document.querySelector('[role=alertdialog]')!
+  tell(look, ask('C:\\A'))
+  expect([...dialog().querySelectorAll('li')].map((each) => each.lastElementChild!.lastElementChild!.textContent)).toEqual(['Images', 'Documents'])
+  expect(dialog().textContent).toContain('there were 10 files to sort')
+  // In a low window, what comes last is out of sight. That must not be the reason why RT asks.
+  expect(dialog().textContent!.indexOf('RT always asks')).toBeLessThan(dialog().textContent!.indexOf('10 files'))
+  tell({ type: 'approval_closed', id: 'C:\\A', approved: false }, ask('C:\\B'))
+  expect(dialog().querySelectorAll('li')).toHaveLength(0)
+})
+
+test('the question about a folder never shows old numbers', () => {
+  connected()
+  const look = { type: 'action', id: 'p', tool: 'preview_organise_folder', args: { folder: 'C:\\A' }, status: 'done', result: 'Images: 3 (a.png)' } as const
+  const ask = (id: string): Approval => ({ ...question, id, tool: 'organise_folder', args: { folder: 'C:\\A' } })
+  const tiles = () => document.querySelectorAll('[role=alertdialog] li').length
+  const close = (id: string) => tell({ type: 'approval_closed', id, approved: false })
+  tell(look, ask('one'))
+  expect(tiles()).toBe(1)
+  close('one')
+  tell({ ...look, id: 'p2', status: 'failed', result: '' }, ask('two')) // The newest look found nothing out.
+  expect(tiles()).toBe(0)
+  close('two')
+  tell({ ...look, id: 'p3' }, { type: 'state', state: 'idle' }, { type: 'state', state: 'thinking' }, ask('three')) // Another request.
+  expect(tiles()).toBe(0)
+})
+
+test('a click that was meant for something else starts nothing beside RT', () => {
+  connected()
+  const nothing = (name: string) => {
+    press(control(name))
+    expect(sent).toEqual([])
+  }
+  tell({ ...book, reminders: [rang, daily] }) // The window comes forward by itself.
+  nothing('Start Good night')
+  tell(book)
+  pass(GUARD + 100)
+  tell({ type: 'state', state: 'listening' }) // RT heard its name, perhaps by mistake.
+  nothing('Lock the PC')
+  pass(GUARD + 100)
+  tell({ type: 'state', state: 'idle' }) // When RT stops listening, nothing appears. So a click counts.
+  press(control('Calculator'))
+  expect(all('use_pc')).toHaveLength(1)
+  sent = []
+  tell(question)
+  pass(GUARD + 100)
+  press(control('No'))
+  expect(all('answer')).toHaveLength(1)
+  sent = []
+  nothing('Lock the PC') // The second click of a double-click on "No".
+  pass(GUARD + 100)
+  press(control('Lock the PC'))
+  expect(all('use_pc')).toHaveLength(1)
+})
+
+test('a key that is held down on the dock counts once', () => {
+  connected()
+  const down = (repeat: boolean) => {
+    const event = new KeyboardEvent('keydown', { key: 'Enter', repeat, bubbles: true, cancelable: true })
+    act(() => void control('Calculator').dispatchEvent(event))
+    return event.defaultPrevented // The browser then does not press the button.
+  }
+  expect([down(false), down(true)]).toEqual([false, true])
+})
+
+test('stopping a routine works at once, also when something has just appeared', () => {
+  connected()
+  press(control('Start Good night'))
+  tell({ type: 'message', role: 'user', text: 'Good night' }, { type: 'state', state: 'thinking' })
+  tell({ ...book, reminders: [rang, daily] })
+  press(control('End Good night'))
+  expect(all('stop')).toHaveLength(1)
+})
+
+test('the mouse turns the volume dial like a real knob, and a click alone changes nothing', () => {
+  connected()
+  const knob = dial()
+  knob.getBoundingClientRect = () => new DOMRect(0, 0, 200, 200)
+  knob.setPointerCapture = () => {}
+  const mouse = (type: string, clientX: number, clientY: number) => {
+    const event = new MouseEvent(type, { bubbles: true, clientX, clientY })
+    Object.defineProperty(event, 'timeStamp', { value: performance.now() })
+    act(() => void knob.dispatchEvent(event))
+  }
+  mouse('pointerdown', 195, 100) // On the right edge, where 81 % would be.
+  mouse('pointerup', 195, 100)
+  expect(loud()).toBe('60')
+  mouse('pointerdown', 195, 100)
+  mouse('pointermove', 100, 195) // A quarter turn to the right.
+  expect(loud()).toBe('91')
+  mouse('pointermove', 100, 104) // So close to the middle, the hand means nothing.
+  expect(loud()).toBe('91')
+})
+
+test('an example goes into the text box, and nothing is sent yet', () => {
+  connected()
+  press([...document.querySelectorAll<HTMLElement>('[aria-label=Examples] button')].find((each) => each.textContent === 'What is on my screen?')!)
+  expect(document.querySelector('textarea')!.value).toBe('What is on my screen?')
+  expect(sent).toEqual([])
+})
+
+test('the colours can be chosen in Settings too', () => {
+  open()
+  click('Moonlight')
+  expect(lastSave()?.colours).toBe('moonlight')
 })
