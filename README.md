@@ -16,7 +16,7 @@ A voice and text assistant that controls a Windows PC. You can talk or type to i
 | "Good night" | Does everything you wrote down for "good night" |
 | "Delete old-notes.txt" | **Asks first**, then moves it to the Recycle Bin |
 
-> **RT is young.** It has been tested with computer-made voices, test windows and pretend actions, and barely in daily use. Groq, Gemini and Grok have not been tried with real keys. Start with harmless requests.
+> **RT is young.** It has been tested with recordings of real people, computer-made voices, test windows and pretend actions, and barely in daily use. Groq, Gemini and Grok have not been tried with real keys. Start with harmless requests.
 
 ## Install
 
@@ -26,7 +26,7 @@ You need Windows 10 or 11 on an ordinary (x64) PC.
 2. **Double-click `install.cmd`.** Windows may warn you, because the file comes from the internet and is not signed. The script is short and commented, so you can read [install.ps1](install.ps1) first.
 3. **Open the Start menu** and type "RT assistant".
 
-It installs only for you and needs about 420 MB. It uses [Python](https://www.python.org/downloads/) 3.12, 3.13 or 3.14, and offers to install 3.13 if you have none. The first time it listens, RT downloads 340 MB of speech models, which take 600 MB on the disk.
+It installs only for you and needs about 420 MB. It uses [Python](https://www.python.org/downloads/) 3.12, 3.13 or 3.14, and offers to install 3.13 if you have none. The first time it listens, RT downloads about 1 GB of speech models. Until that is done, it cannot understand speech without a Groq or Gemini key, and tells you so. Typing works from the start. While RT listens, the models need about 1.2 GB of memory, so your PC should have 8 GB or more.
 
 **Update:** get the new version and double-click its `install.cmd`. Your settings and notes stay.
 
@@ -44,7 +44,7 @@ RT needs at least one AI. Open **Settings** and set up any of these. RT tries th
 | Ollama | [Ollama](https://ollama.com) with a model. RT was tried with `ollama pull llama3.2:3b`. Free and private, but slow without a graphics card. This small model handles simple commands, but often gets notes, reminders and routines wrong |
 | Claude Code | [Claude Code](https://code.claude.com), installed and signed in by you. Off until you turn it on |
 
-A Groq or Gemini key should also make RT understand speech better. Without one, speech is recognised on your PC. In that case, choose your language in Settings, because RT often confuses the three when it has to guess.
+Listening needs no key. RT turns your speech into text on your own PC, with models that were trained on real people from India. Only while these models are still being downloaded, or if they do not work, RT uses Groq or Gemini for that, if you saved a key.
 
 **About Claude Code:** RT starts the program you installed and never sees your login. Anthropic does not let other apps offer Claude login, and its rules do not clearly settle personal use like this. Read [the current terms](https://code.claude.com/docs/en/legal-and-compliance) and decide for yourself. The details are in [decision 002](docs/decisions/002-ai-providers-and-claude.md).
 
@@ -52,12 +52,22 @@ A Groq or Gemini key should also make RT understand speech better. Without one, 
 
 - RT listens and works as long as its window is open. You can minimise it, but closing it ends RT.
 - Press the microphone button, or **Ctrl + Win + R** in any app, and speak.
-- Choose a female or a male voice in Settings. Both speak all three languages.
 - Or turn on the wake word in Settings, and say "RT, open Chrome". The microphone then stays open, but sound stays on your PC until RT hears its name.
+- **Say "RT on" to just talk.** RT then hears every sentence without its name, until you say "RT off". It works with every wake word you have, such as "Jarvis on" and "Jarvis off". The button with the sound wave does the same. While RT hears everything, the window always shows it.
+- **Say "RT stop"** to stop what it is doing. In an open conversation, "stop" is enough. It also cancels a shutdown that is counting down.
+- **Mix languages** as you do every day. RT answers in the language of your question, and says "machine" and "battery" instead of the pure Hindi or Gujarati word.
 - You can also type other wake words in English letters, or record any word in your own voice, in any language. Short words such as "go" work too. You say it three times, and sometimes once more.
-- RT sometimes wakes by mistake, or misses a call. If that happens often, try another word, or record it again in the room where you use it.
+- RT sometimes wakes by mistake, or misses a call. If that happens often, record the wake word in your own voice, in the room where you use it.
+
+**Choose a voice** in Settings, and press play to hear each one. Ava, Emma, Andrew and Brian sound most like people in a conversation. Swara and Madhur are from India, with a real Gujarati speaker for Gujarati. In Hindi and Gujarati, RT speaks of itself as a woman or a man to match.
 
 ![The voice settings: language, spoken replies and wake words](ui/screenshots/settings-2-voice.jpg)
+
+## Guide it
+
+Some tasks have more than one way: two Google accounts, three files called "report", or a message that could go by mail or WhatsApp. RT then asks instead of guessing, and shows the choices with numbers. Say "the second one", type, click, or explain it in your own words. RT goes on from there with the same task, and asks again if it needs to.
+
+![RT asks which account it should use](ui/screenshots/full-10-choosing.jpg)
 
 ## Let it remember and remind you
 
@@ -99,6 +109,7 @@ The button with two arrows at the top right makes the window small. It then stay
 An assistant that controls a PC needs strict limits. The AI can only ask for one of 43 actions, and RT's own code decides what happens:
 
 - **It asks first** before deleting files, closing apps, running commands, clicking or typing in other windows, or shutting down. No answer means no.
+- **You can answer by voice,** as long as spoken replies are on. RT says what it wants to do, and you say "yes, do it", "हाँ, कर दो" or "હા, કરી દો". A single "yes" is not enough, because it is said too easily. A "no" always is. If there is more to know than RT can say, it asks you to look at the screen. Never tell RT a password or a PIN. It never needs one.
 - **The question shows the real target.** For a click, that is the window, app, website and button as Windows reports them, and the text beside the button. If any of it changes before you say yes, RT does nothing. Only a clock or the number of unread messages may differ.
 - **It distrusts what it reads.** After RT reads a web page, file or window, it asks before every action that changes something. Only harmless ones, such as volume and arranging windows, never ask.
 - **It says plainly what it cannot do.** You hear "I cannot do this", with the reason, in your language. The window marks that answer. If a rule stopped an action and the AI does not mention it, RT adds that itself.
@@ -186,3 +197,5 @@ RT was built with AI coding agents. Their roles are in `.claude/agents/`, and th
 RT is free to use, change and share under the [MIT licence](LICENSE).
 
 The parts it builds on keep their own licences. Those shown in the window, such as the Anek fonts, are listed in [ui/public/licences](ui/public/licences). The Python libraries are installed separately, and all of them allow this use. Most have licences like MIT. Three are stricter about changes to their own code: `edge-tts` (LGPL 3.0), `certifi` and `tqdm` (MPL 2.0). `av`, which the speech recognition uses, brings the video libraries x264 and x265 (GPL). Check these licences if you ever offer RT and its libraries together in one download.
+
+RT downloads its speech models separately: [IndicConformer](https://huggingface.co/ai4bharat/indic-conformer-600m-multilingual) by AI4Bharat (MIT) for Hindi and Gujarati, [FastConformer](https://huggingface.co/nvidia/stt_en_fastconformer_hybrid_large_pc) by NVIDIA ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) for English, and [Vosk](https://alphacephei.com/vosk/models) (Apache 2.0) and [Whisper](https://huggingface.co/Systran/faster-whisper-base) (MIT) for the wake word. The first two are smaller copies made by others, see [rt/voice/models.py](rt/voice/models.py).

@@ -11,6 +11,7 @@ import './style.css'
 const token = takeToken()
 // ?demo plays the story, ?demo=first-run also greets a new user, and ?demo=no-voice has no microphone.
 // ?demo=ringing shows five reminders that rang, and ?demo=question also asks something at once.
+// ?demo=choice asks which account to use, and ?demo=talk is an open conversation in which nobody speaks.
 const demo = new URLSearchParams(location.search).get('demo')
 
 // The demo never receives the secret and never calls connect(), so it cannot reach the core.

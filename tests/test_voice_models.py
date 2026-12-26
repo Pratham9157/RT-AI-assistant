@@ -88,3 +88,22 @@ def test_huge_zip_is_refused(tmp_path, monkeypatch):
     archive.write_bytes(make_zip({"top/file": "x" * 11}))
     with pytest.raises(ValueError, match="too large"):
         models.unpack(archive, tmp_path / "out")
+
+
+def test_several_files_make_one_model(offer, monkeypatch):
+    """The bigger models are single files and no zip. The progress counts all of them together."""
+    offer(b"12345678")
+    one, seen = models.MODELS["thing"][0], []
+    files = [("https://example.test/a.onnx", *one[1:]), ("https://example.test/b.json", *one[1:])]
+    monkeypatch.setitem(models.MODELS, "thing", files)
+    folder = models.ensure("thing", lambda name, part: seen.append(part))
+    assert sorted(file.name for file in folder.iterdir()) == ["a.onnx", "b.json"]
+    assert seen == sorted(seen) and seen[0] == 0.5 and seen[-1] == 1
+
+
+def test_models_of_an_older_version_are_removed(offer):
+    """They would fill the disk for nothing. Everything else stays."""
+    for name in ("vosk-hi", "vosk-gu", "ears-in"):
+        (models.MODELS_FOLDER / name).mkdir(parents=True)
+    models.remove_old()
+    assert [folder.name for folder in models.MODELS_FOLDER.iterdir()] == ["ears-in"]

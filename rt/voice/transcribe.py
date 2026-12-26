@@ -1,33 +1,33 @@
 """Speech to text: turns a spoken command into written text.
 
-Order: Groq, then Gemini, then the Vosk models on this PC. An online service is used only if the
-user saved a key for it. When one fails, the next one gets the same speech.
+Order: the models on this PC (offline.py), then Groq, then Gemini. An online service is used only if the
+user saved a key for it, and only while the models are not downloaded yet or do not work.
 
 Privacy: this is the only file that sends speech anywhere. Only the listener calls it, and only
 after RT has woken or the user pressed the button.
 """
 
 import base64
+import contextlib
 import io
-import json
+import threading
 import time
 import wave
-from concurrent.futures import ThreadPoolExecutor
 from typing import Literal
 
 import httpx
 import numpy as np
 
 from rt import config
-from rt.voice import audio, models
+from rt.voice import audio, models, offline
 
 SpokenLanguage = Literal["auto", "hi", "gu", "en"]
 
 TIMEOUT = httpx.Timeout(10, connect=3)
-# The Gujarati model gives lower scores than the Hindi one to all speech, and more so to longer speech.
-# Without this correction Gujarati was recognised as Hindi in 34 of 36 test sentences. With it, both
-# languages were right about 5 times in 6. Choosing one language in Settings avoids the guess.
-GUJARATI_LOWER = 17.0  # Points per second of speech.
+NOT_READY = (
+    "RT cannot understand speech yet. It is still downloading what it needs for that, up to 850 MB. "
+    "Please type for now, and try again in a few minutes."
+)
 REST = 60.0  # Seconds to skip a service after it failed, so the next command is not slow as well.
 
 _resting: dict[str, float] = {}  # When each failed service may be tried again.
@@ -37,9 +37,30 @@ class CannotTranscribeError(RuntimeError):
     """No service and no offline model could turn the speech into text."""
 
 
-def transcribe(pcm: np.ndarray, language: SpokenLanguage = "auto") -> str:
-    """Return what was said, or "" if there were no words."""
-    for name, service in (("groq", _groq), ("gemini", _gemini)):
+def transcribe(
+    pcm: np.ndarray,
+    language: SpokenLanguage = "auto",
+    lately: str | None = None,
+    before: np.ndarray | None = None,
+    private: bool = False,
+) -> list[str]:
+    """Return what was said, the likeliest way to write it first, or nothing if there were no words.
+
+    lately is the language that the user spoke just before. It helps with short commands, because "volume
+    down" can sound the same in Hindi and Gujarati.
+
+    before is the sound just before the command, with the wake word in it. The models on this PC hear short
+    commands better with it. It can hold other talk too, so it never leaves this PC, and then the text comes
+    without it. With private, nothing at all leaves this PC.
+    """
+    problem: Exception | None = None
+    whole = pcm if before is None else np.concatenate([before, pcm])
+    if offline.ready(language):
+        try:
+            return offline.transcribe(whole, language, lately)
+        except Exception as error:  # A damaged model, or not enough memory.
+            problem = error
+    for name, service in () if private else (("groq", _groq), ("gemini", _gemini)):
         if time.monotonic() < _resting.get(name, 0):
             continue
         key = config.get_key(name)
@@ -51,14 +72,23 @@ def transcribe(pcm: np.ndarray, language: SpokenLanguage = "auto") -> str:
             # sounds similar. Asking again for Hindi fixes the letters.
             if language == "auto" and _unexpected_letters(text):
                 text = service(pcm, "hi", key)
-            return text
+            return [text] if text else []
         except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
             # No connection, a refused key, a used-up free limit, or an answer in a new format.
             _resting[name] = time.monotonic() + REST
-    try:
-        return _offline(pcm, language)
-    except Exception as error:  # A missing download, or a model that cannot be loaded.
-        raise CannotTranscribeError(f"RT could not turn that into text: {error}") from error
+    if problem is None:
+        # Waiting for the download would carry out the command minutes later, when nobody expects it any more.
+        _download_again(language)
+        raise CannotTranscribeError(NOT_READY)
+    raise CannotTranscribeError(f"RT could not turn that into text: {problem}") from problem
+
+
+def not_ready(language: SpokenLanguage) -> str:
+    """Say why RT cannot understand speech on this PC yet, or nothing if it can."""
+    if offline.ready(language):
+        return ""
+    _download_again(language)  # In case it was interrupted.
+    return NOT_READY
 
 
 def _unexpected_letters(text: str) -> bool:
@@ -149,50 +179,24 @@ def _gemini(pcm: np.ndarray, language: SpokenLanguage, key: str) -> str:
 
 
 def prepare_offline(language: SpokenLanguage, progress: models.Progress | None = None) -> None:
-    """Download the offline models ahead of time, because they are needed when there is no internet."""
-    for each in ("en", "hi", "gu") if language == "auto" else (language,):
-        models.ensure(f"vosk-{each}", progress)
-        # Without an online service these are used for every command. Loading them took about 4
-        # seconds, so do it now and not while the user is waiting.
-        if not config.get_key("groq") and not config.get_key("gemini"):
-            models.vosk_model(each)
+    """Download and load the models ahead of time, so the user never waits for them after a command."""
+    for each in ("en", "hi") if language == "auto" else (language,):  # Hindi and Gujarati share one.
+        offline.prepare(each, progress)
+    models.remove_old()
 
 
-def _offline(pcm: np.ndarray, language: SpokenLanguage) -> str:
-    """Transcribe with Vosk, working out the language if it is not fixed.
-
-    Every model scores how well its best sentence fits the sound, and the best score wins. This is a
-    guess: in tests, English with an Indian accent was taken for Hindi in 4 of 16 sentences, and short
-    commands such as "क्रोम खोलो" and "ક્રોમ ખોલો" sound the same in Hindi and Gujarati.
-    """
-    # Silence is cut off because the models score background noise too, and that made RT pick
-    # English for Hindi speech.
-    start, stop = audio.speech_part(pcm)
-    pcm = pcm[start:stop]
-    if language != "auto":
-        return _vosk(language, pcm)[1]
-
-    # The Gujarati model takes about three times as long as the others, so all run side by side
-    # and English speakers do not wait for it.
-    pool = ThreadPoolExecutor(3)
-    try:
-        jobs = {each: pool.submit(_vosk, each, pcm) for each in ("en", "hi", "gu")}
-        english, hindi = jobs["en"].result(), jobs["hi"].result()
-        if english[1] and english[0] >= hindi[0]:
-            return english[1]
-        gujarati, seconds = jobs["gu"].result(), len(pcm) / audio.MIC_RATE
-        return (gujarati if gujarati[0] + GUJARATI_LOWER * seconds > hindi[0] else hindi)[1]
-    finally:
-        pool.shutdown(wait=False)
+_download: threading.Thread | None = None
 
 
-def _vosk(language: str, pcm: np.ndarray) -> tuple[float, str]:
-    """Return one model's score and text. A higher score is a better fit."""
-    from vosk import KaldiRecognizer
+def _download_again(language: SpokenLanguage) -> None:
+    """Make sure that the models are on their way. The first try can have failed without internet."""
+    global _download
 
-    recognizer = KaldiRecognizer(models.vosk_model(language), audio.MIC_RATE)
-    recognizer.SetMaxAlternatives(1)  # Without this Vosk does not give a score for the sentence.
-    recognizer.AcceptWaveform(pcm.tobytes())
-    best = json.loads(recognizer.FinalResult())["alternatives"][0]
-    text = best["text"].strip()
-    return (best["confidence"] if text else float("-inf")), text
+    def fetch() -> None:
+        """Wait for a download that is running already, or begin a new one."""
+        with contextlib.suppress(Exception):  # The next command tries it again.
+            prepare_offline(language)
+
+    if _download is None or not _download.is_alive():
+        _download = threading.Thread(target=fetch, name="rt-voice-models-again", daemon=True)
+        _download.start()

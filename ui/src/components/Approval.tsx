@@ -25,6 +25,7 @@ const REASONS: Record<Question['reason'], string> = {
   risky: 'RT always asks before actions that could lose data, send something or run a program.',
   after_untrusted_text:
     'RT has just read text from a web page, a file or the screen. That text could try to trick RT, so check that you really want this.',
+  overheard: 'In an open conversation RT also hears other people, a TV or a video. So check that this came from you.',
 }
 
 interface ApprovalProps {

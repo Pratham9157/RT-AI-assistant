@@ -3,13 +3,16 @@
 import asyncio
 import threading
 import time
+from typing import get_args
 
 import numpy as np
 import pytest
 
-from rt.config import Settings
+from rt.config import Settings, VoiceName
 from rt.voice import audio, speaker
 from rt.voice.speaker import NoVoiceError, Piece, Speaker, split
+
+ONLINE_VOICE = speaker._online_voice  # The tests replace it with a fake.
 
 
 @pytest.mark.parametrize(
@@ -188,21 +191,49 @@ def test_the_chosen_voice_speaks(world, monkeypatch):
     """A change in Settings is heard from the next reply on, and works in all three languages."""
     used, settings = [], Settings()
 
-    async def online(piece, voice):
+    async def online(piece, name):
         """Record which voice was asked for."""
-        used.append(speaker.VOICES[voice][piece.language])
+        used.append(name)
         return np.full(100, 0.5, np.float32)
 
     monkeypatch.setattr(speaker, "_online_voice", online)
     rt = Speaker(lambda level: None, settings)
-    for settings.voice in ("female", "male"):
-        for text in ("Hello there.", "नमस्ते।", "કેમ છો?"):
-            asyncio.run(Speaker(lambda level: None, settings).say(text))
+    three = "Hello there. नमस्ते। કેમ છો?"
+    for settings.voice in ("brian", "swara", "madhur"):
+        asyncio.run(Speaker(lambda level: None, settings).say(three))
+    asyncio.run(Speaker(lambda level: None, settings).say("Hello.", "emma"))  # Trying one in Settings.
     assert used == [
-        "en-IN-NeerjaNeural", "hi-IN-SwaraNeural", "gu-IN-DhwaniNeural",
+        *["en-US-BrianMultilingualNeural"] * 3,
+        "en-IN-NeerjaExpressiveNeural", "hi-IN-SwaraNeural", "gu-IN-DhwaniNeural",
         "en-IN-PrabhatNeural", "hi-IN-MadhurNeural", "gu-IN-NiranjanNeural",
+        "en-US-EmmaMultilingualNeural",
     ]  # fmt: skip
     assert rt.speaking is False
+    assert set(speaker.VOICES) == set(get_args(VoiceName))
+
+
+def test_gujarati_is_written_in_letters_the_voice_can_read(world, monkeypatch):
+    """The conversation voices skip Gujarati letters, so they get the Hindi letters for the same sounds."""
+    sent = []
+
+    class Service:
+        """Stands in for Microsoft's service."""
+
+        def __init__(self, text, name, **options):
+            """Keep what it should read."""
+            sent.append(text)
+
+        async def stream(self):
+            """Send nothing."""
+            yield {"type": "WordBoundary"}
+
+    monkeypatch.setattr(speaker, "_online_voice", ONLINE_VOICE)
+    monkeypatch.setattr(speaker.edge_tts, "Communicate", Service)
+    monkeypatch.setattr(speaker, "_windows_voice", lambda piece, gender: np.zeros(10, np.float32))
+    monkeypatch.setattr(speaker, "RETRY_DELAY", 0)
+    asyncio.run(Speaker(lambda level: None, Settings(voice="ava")).say("Chrome ખોલું છું."))
+    # The last try goes to Microsoft's Gujarati voice, which reads its own letters.
+    assert sent == ["Chrome खोलुं छुं.", "Chrome खोलुं छुं.", "Chrome ખોલું છું."]
 
 
 def test_windows_voice_is_the_backup(world, monkeypatch):

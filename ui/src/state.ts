@@ -7,6 +7,7 @@
 import type {
   Action,
   Approval,
+  Choice,
   Level,
   Message,
   NotebookShown,
@@ -54,6 +55,8 @@ export interface WindowState {
   lines: Line[]
   actions: ActionCard[]
   questions: Question[]
+  choice: Choice | null // There is only one at a time, because the request waits for the answer.
+  talking: boolean // True during an open conversation.
   problems: Problem[]
   provider: Provider | null
   settings: SettingsShown | null // Exactly what the core sent last.
@@ -86,6 +89,8 @@ export const START: WindowState = {
   lines: [],
   actions: [],
   questions: [],
+  choice: null,
+  talking: false,
   problems: [],
   provider: null,
   settings: null,
@@ -166,6 +171,8 @@ export function reduce(state: WindowState, input: Input): WindowState {
         ...next,
         rt: 'idle' as const,
         questions: [],
+        choice: null,
+        talking: false,
         actions: endRunning(state.actions),
         edits: {},
         recording: null,
@@ -200,7 +207,8 @@ function applyEvent(state: WindowState, event: Exclude<RtEvent, Level>, now: num
       // reconnects. Idle means nothing is running, so no card may keep spinning.
       if (event.state === 'idle') return { ...next, actions: endRunning(state.actions), since: state.nextKey }
       // Always say when the microphone is on, because that matters for privacy.
-      if (event.state !== 'listening' || state.rt === 'listening') return next
+      // Not in an open conversation, where the user knows it, and RT could hear the screen reader.
+      if (event.state !== 'listening' || state.rt === 'listening' || state.talking) return next
       return announce({ ...next, calls: state.calls + 1 }, 'Listening')
     }
     case 'message': {
@@ -225,6 +233,13 @@ function applyEvent(state: WindowState, event: Exclude<RtEvent, Level>, now: num
     }
     case 'approval_closed':
       return { ...state, questions: state.questions.filter((q) => q.id !== event.id) }
+    case 'choice':
+      return announce({ ...state, choice: event }, [event.question, ...event.choices.map((each, i) => `${i + 1}: ${each}`)].join(' '))
+    case 'choice_closed':
+      return state.choice?.id === event.id ? { ...state, choice: null } : state
+    case 'talking':
+      if (event.on === state.talking) return state
+      return announce({ ...state, talking: event.on }, event.on ? 'Conversation on. RT hears everything.' : 'Conversation off.')
     case 'provider':
       return { ...state, provider: event }
     case 'settings': {

@@ -84,6 +84,9 @@ export function SettingsScreen({ state, connected, demo, frame, meter, send, dis
           shown={shown}
           recording={state.recording}
           meter={meter}
+          speaking={state.rt === 'speaking'}
+          onTry={(voice) => send({ type: 'try_voice', voice })}
+          onHush={() => send({ type: 'stop' })}
           onEdit={onEdit}
           onRecord={record}
           onStop={stop}

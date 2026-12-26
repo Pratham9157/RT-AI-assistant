@@ -15,8 +15,8 @@ from typing import Annotated
 from pydantic import AfterValidator, Field
 
 from rt.config import one_line
+from rt.language import plain
 from rt.notebook import KeptText, Notebook, Reminder, Repeat
-from rt.safety import _plain
 from rt.tools.registry import Risk, tool
 
 # Set when RT starts. The window and the clock use the same notebook.
@@ -41,8 +41,8 @@ def _named(text: str, entries: list) -> list:
     """Find the notes or reminders with this text. Only capitals, spaces and punctuation may differ."""
     # The exact text comes first, because "C++" and "C#" are the same without their signs.
     exact = [each for each in entries if each.text == " ".join(text.split())]
-    wanted = _plain(text)  # Empty if there are only signs, and then it must not match other signs.
-    return exact or [each for each in entries if wanted and _plain(each.text) == wanted]
+    wanted = plain(text)  # Empty if there are only signs, and then it must not match other signs.
+    return exact or [each for each in entries if wanted and plain(each.text) == wanted]
 
 
 # ---------- Notes ----------
@@ -133,7 +133,7 @@ def _series(reminder: Reminder) -> str:
 def _meant(text: str, reminders: list[Reminder]) -> list[Reminder]:
     """Find the reminder with this text. A repeating one that rang has two entries, and both are returned."""
     # A whole line is clear. Two entries with the same line are the same for the user.
-    same_line = [each for each in reminders if _plain(_line(each)) == _plain(text)]
+    same_line = [each for each in reminders if plain(_line(each)) == plain(text)]
     if same_line:
         return same_line
     found = _named(text, reminders)

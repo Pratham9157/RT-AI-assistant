@@ -1,6 +1,6 @@
 /** Tests for how each message from the core changes the window. */
 import { expect, test } from 'vitest'
-import { parseEvent, type Action, type Approval, type Level, type Reminder, type RtEvent } from './events'
+import { parseEvent, type Action, type Approval, type Choice, type Level, type Reminder, type RtEvent } from './events'
 import { newestAction, reduce, START, type Input, type WindowState } from './state'
 
 const event = (e: Exclude<RtEvent, Level>, now = 0): Input => ({ kind: 'event', event: e, now })
@@ -8,6 +8,8 @@ const open: Input = { kind: 'connection', connection: 'open', retryAt: null }
 const lost: Input = { kind: 'connection', connection: 'lost', retryAt: 500 }
 const running: Action = { type: 'action', id: 'a', tool: 'open_app', args: { name: 'chrome' }, status: 'running', result: '' }
 const question: Approval = { type: 'approval', id: 'q', tool: 'delete_file', args: {}, reason: 'risky', expires_in: 30 }
+
+const which: Choice = { type: 'choice', id: 'w', question: 'Which account?', choices: ['Home', 'Work'], outside_text: false, expires_in: 180 }
 
 /** Apply several inputs in order. */
 const after = (...inputs: Input[]): WindowState => inputs.reduce(reduce, START)
@@ -87,4 +89,27 @@ test('a reminder is announced once each time it rings, not after an update or a 
   const again = [list({ ...tea, rang: false }), list({ ...tea, at: '2026-12-26T15:10:00' })].reduce(reduce, state)
   expect(again.announcements.map((a) => a.text).at(-1)).toBe('Reminder: Tea')
   expect(again.announcements).toHaveLength(3)
+})
+
+test('RT asks one thing at a time, reads it out with its numbers, and closes only that one', () => {
+  const asked = after(open, event(which))
+  expect(asked.choice).toEqual(which)
+  expect(asked.announcements.at(-1)?.text).toBe('Which account? 1: Home 2: Work')
+  const next = [event({ type: 'choice_closed', id: 'w' }), event({ ...which, id: 'x' })].reduce(reduce, asked)
+  expect(next.choice?.id).toBe('x')
+  expect(reduce(next, event({ type: 'choice_closed', id: 'w' })).choice?.id).toBe('x') // Late news about the old one.
+  expect(reduce(next, event({ type: 'choice_closed', id: 'x' })).choice).toBeNull()
+})
+
+test('an open conversation is announced once, and then not at every sentence', () => {
+  const on = after(open, event({ type: 'talking', on: true }), event({ type: 'talking', on: true }))
+  const heard = [event({ type: 'state', state: 'listening' }), event({ type: 'state', state: 'idle' })].reduce(reduce, on)
+  // The microphone would hear the screen reader say "Listening", and the window must not jump forward.
+  expect(heard.announcements.map((a) => a.text)).toEqual(['Conversation on. RT hears everything.'])
+  expect(heard.calls).toBe(0)
+  expect(reduce(heard, event({ type: 'talking', on: false })).announcements.at(-1)?.text).toBe('Conversation off.')
+})
+
+test('without the core the window never claims that RT still hears or asks', () => {
+  expect(after(open, event({ type: 'talking', on: true }), event(which), lost)).toMatchObject({ talking: false, choice: null })
 })

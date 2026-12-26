@@ -11,12 +11,15 @@ from rt.config import Settings
 from rt.events import (
     Approval,
     ApprovalClosed,
+    Choice,
+    ChoiceClosed,
     Error,
     NotebookShown,
     PcShown,
     SendText,
     SettingsShown,
     StateChanged,
+    Talking,
     UsePc,
 )
 from rt.server import REFUSED, Hub, create_app
@@ -65,13 +68,23 @@ def test_reconnecting_window_sees_open_questions(server):
             question = Approval(id=call_id, tool="delete", args={}, reason="risky", expires_in=30)
             await client.hub.emit(question)
         await client.hub.emit(ApprovalClosed(id="closed", approved=False))
+        await client.hub.emit(Talking(on=True))
+        for choice_id in ("old", "which"):
+            choice = Choice(
+                id=choice_id, question="Which?", choices=["a", "b"], outside_text=False, expires_in=60
+            )
+            await client.hub.emit(choice)
+        await client.hub.emit(ChoiceClosed(id="old"))
 
     asyncio.run(earlier())
     with client.websocket_connect(WS, headers={"origin": ORIGIN}) as window:
         window.send_json(HELLO)
         assert window.receive_json() == {"type": "state", "state": "acting"}
+        assert window.receive_json() == {"type": "talking", "on": True}
         question = window.receive_json()
         assert question["id"] == "open" and 0 < question["expires_in"] <= 30
+        choice = window.receive_json()
+        assert choice["id"] == "which" and 30 < choice["expires_in"] <= 60
         # The next event answers a new message, which proves the closed question was not sent.
         window.send_json({"type": "stop"})
         assert window.receive_json() == {"type": "state", "state": "thinking"}

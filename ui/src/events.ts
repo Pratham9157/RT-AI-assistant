@@ -42,7 +42,7 @@ export interface Approval {
   id: string
   tool: string
   args: Args
-  reason: 'risky' | 'after_untrusted_text'
+  reason: 'risky' | 'after_untrusted_text' | 'overheard'
   expires_in: number // Seconds until silence counts as "no".
 }
 
@@ -51,6 +51,28 @@ export interface ApprovalClosed {
   type: 'approval_closed'
   id: string
   approved: boolean
+}
+
+/** RT needs to know how to go on, such as which account to use. This is never a permission. */
+export interface Choice {
+  type: 'choice'
+  id: string
+  question: string
+  choices: string[] // Empty if the user should answer in their own words.
+  outside_text: boolean // True if RT has read a page, file or screen, which could make it ask for a secret.
+  expires_in: number // Seconds until RT gives up waiting.
+}
+
+/** The user answered or RT stopped waiting, so the window can remove the question. */
+export interface ChoiceClosed {
+  type: 'choice_closed'
+  id: string
+}
+
+/** Whether an open conversation is on. The microphone then stays open, and every sentence is a request. */
+export interface Talking {
+  type: 'talking'
+  on: boolean
 }
 
 /** Loudness of the microphone or RT's voice, from 0 to 1. */
@@ -75,6 +97,9 @@ export interface ErrorEvent {
 /** The AI providers, in the names the core uses. */
 export type ProviderName = 'claude_code' | 'gemini' | 'groq' | 'xai' | 'ollama'
 
+/** RT's voices. rt/voice/speaker.py says which of Microsoft's voices each name means. */
+export type VoiceName = 'ava' | 'emma' | 'andrew' | 'brian' | 'swara' | 'madhur'
+
 /** The user's preferences. The same fields as Settings in rt/config.py. */
 export interface Settings {
   provider_order: ProviderName[] // Tried from first to last.
@@ -82,7 +107,7 @@ export interface Settings {
   wake_word_enabled: boolean
   wake_words: string[] // Typed ones, 1 to 40 letters each, at most 10.
   voice_replies: boolean
-  voice: 'female' | 'male' // Which one speaks, in every language.
+  voice: VoiceName // Who speaks. RT's Hindi and Gujarati grammar follows it.
   language: 'auto' | 'hi' | 'gu' | 'en'
   routines: Routine[] // At most 10.
   pictures_enabled: boolean // Whether RT may send a picture of a window to an AI. It still asks each time.
@@ -159,6 +184,9 @@ export type RtEvent =
   | Action
   | Approval
   | ApprovalClosed
+  | Choice
+  | ChoiceClosed
+  | Talking
   | Level
   | Provider
   | ErrorEvent
@@ -190,7 +218,10 @@ export type HandTool =
 export type ClientMessage =
   | { type: 'text'; text: string }
   | { type: 'answer'; id: string; approved: boolean }
+  | { type: 'choose'; id: string; text: string } // Typed answers are sent as text.
   | { type: 'listen' }
+  | { type: 'talk'; on: boolean } // The same as saying "RT on" and "RT off".
+  | { type: 'try_voice'; voice: VoiceName }
   | { type: 'stop' }
   | { type: 'resize'; small: boolean } // The small window stays above other apps.
   | { type: 'use_pc'; tool: HandTool; args: Record<string, number | boolean | string> }
@@ -210,6 +241,9 @@ const KNOWN: Record<RtEvent['type'], true> = {
   action: true,
   approval: true,
   approval_closed: true,
+  choice: true,
+  choice_closed: true,
+  talking: true,
   level: true,
   provider: true,
   error: true,

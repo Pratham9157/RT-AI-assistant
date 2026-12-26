@@ -53,6 +53,8 @@ export const LargerIcon = icon('larger')
 export const BellIcon = icon('bell')
 export const NotebookIcon = icon('book')
 export const SettingsIcon = icon('gear')
+export const TalkIcon = icon('talk')
+export const HearIcon = icon('hear')
 
 /** A filled square. It is the only filled icon, so Stop is found at once. */
 export function StopIcon(props: IconProps) {

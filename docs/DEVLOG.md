@@ -808,3 +808,84 @@ entry builds it into RT, as version 0.3.0.
   (axe) found nothing on 11 screens.
 - **Not checked:** the window with the owner's real AI and voice, a PC without a graphics chip, and screen readers by a
   person who uses one.
+
+## 37. RT listens properly, and one can talk with it: 2026-12-26 18:12
+
+The owner used RT and reported: it does not listen properly, a female voice speaks of itself like a man, a Gujarati
+question gets a Hindi answer, it says "यंत्र" where everybody says "machine", and it sounds like a robot. They also asked
+to talk without the wake word between "RT on" and "RT off", to give every permission by voice, and to be asked when there
+are several accounts or ways. This entry is version 0.4.0.
+
+First the listening was measured with recordings of real people. Of the Gujarati commands, 27% were almost
+right. All earlier measurements of speech to text had used computer-generated voices, and those had hidden it.
+
+| File, in order | What changed | Why |
+|---|---|---|
+| `rt/voice/offline.py` | New. Two better models turn speech into text on this PC, in up to three languages | [Decision 005](decisions/005-ears-for-indian-languages.md) |
+| `rt/voice/models.py`, `pyproject.toml` | Downloads these models, each file with its fingerprint, and removes the old ones | |
+| `rt/voice/transcribe.py`, `rt/__main__.py` | This PC first. Groq and Gemini only while the models are missing or broken. Without a key, RT says at once that it is still downloading, and what for | Better, and private. A command must not wait and then run minutes later |
+| `rt/voice/listener.py` | A model called Silero decides what is a voice. Open conversations. "RT on", "RT off" and "RT stop" are also recognised by their sound | Loudness cut off quiet people, and typing on a keyboard started commands |
+| `rt/voice/wake.py` | Tells what Whisper heard after the wake word, and where the first stage heard it | |
+| `rt/language.py`, `rt/tools/memory.py` | The words for on, off and stop in three languages, and one way to compare phrases | |
+| `rt/voice/speaker.py`, `rt/config.py` | Six named voices, four of them made for conversations | They sound less like a machine |
+| `rt/brain/prompt.py`, `context.py`, `claude_code.py` | Everyday words, the gender of the voice, and a hint about the language of each request | |
+| `rt/questions.py` | New. What RT says before a risky action, and when it lets the user choose | Until now only four actions could be allowed by voice |
+| `rt/safety.py` | More ways to say yes and no, and rules for a sound that was written in several ways. In an open conversation, keeping a note asks first | A TV must not be able to teach RT something |
+| `rt/brain/ask_user.py`, `overheard.py`, `loop.py` | New ways for the AI to answer: ask the user, or stay silent | |
+| `rt/events.py`, `rt/server.py`, `rt/app.py` | Conversations, choices, trying a voice, and requests that wait for each other | |
+| `ui/src/components/Talk.tsx`, `Choose.tsx` | New. The bar of an open conversation, and the question with numbered choices | |
+| `ui/src/components/VoiceSettings.tsx`, `CommandBar.tsx`, `App.tsx`, and other files in `ui/src` | Voices with a play button, and a button for open conversations | Only listening shows how a voice sounds |
+| `tests/`, `ui/src/*.test.*`, `ui/layout.test.mjs` | New tests, also with the real Silero model | |
+| `docs/`, `README.md`, `ui/screenshots/`, `.claude/agents/voice-engineer.md` | Decision 005, the plan, and new pictures | |
+
+- **Why RT was not trained:** the owner suggested it. It needs thousands of hours of speech and strong graphics cards. A research
+  group in India has done that already and gives its models away. The right model was missing, not training.
+- **Why answers came in the wrong language:** the old models often wrote Gujarati in Hindi letters, and RT answers in the
+  language of the text. So this was a mistake of the ears and not of the AI.
+- **How a permission by voice stays safe:** RT's own code writes the spoken question, and not the AI. A yes counts only
+  after RT has said it completely. A single "yes" is still not enough, and a "no" always is.
+- **How RT asks:** `ask_user` looks like an action to the AI, but does nothing on the PC. The answer comes back into the same
+  request, so the AI still knows the page it was reading, and can go on or ask again.
+- **Found by trying the whole chain** with the real models and a pretend microphone, after all tests had passed:
+  - After a Gujarati sentence, "RT off" was written as "આ ટી ઓફ", and the conversation went on. Now the sound of
+    the name counts too.
+  - "No" became "નવ" (nine). Now RT looks for its few fixed phrases in all three languages.
+- **Found with the real AI:** examples in Hindi made it answer "open notepad" in Hindi. "Send this photo to Raj" was refused
+  as impossible, and now it asks which app to use.
+- **Found by looking at the pictures:** while RT asked something, the newest words slid out of sight and the examples went on moving
+  beside the question. Now the examples step back.
+- **Learned:** a test with pretend parts shows that the parts fit together. Only real recordings show whether RT understands
+  people.
+- **Measured:** the tables are in decision 005. A command takes 1 to 1.7 seconds. RT needs about 1.2 GB of memory while it
+  listens.
+- **Found by the security review,** and fixed, each with a test:
+  - "Cancel" had become a word that stops RT without an AI, but only the Stop button also stopped a shutdown. So RT
+    said "you can say cancel", and the PC would have shut down anyway.
+  - The spoken question left out what matters. RT said "I want to run a command", or "open website" without the address. A
+    tricked AI could have got a yes for anything. Now RT says the file with its folders, the real website or the
+    beginning of the command.
+  - A question that was cut off counted as asked, and words from before it could answer it. Now RT asks it again, and
+    drops what it heard before.
+  - "Do it?" is a question, but its Hindi version has no question mark and counted as a yes. Now one question mark in
+    any language is enough to refuse.
+  - A web page could make RT ask for a PIN. Now the window warns at each such question, and RT also says it aloud once
+    in each request.
+  - A video that the PC plays could make RT keep a note, which then goes along with every later request. Now RT asks
+    first in an open conversation.
+  - "RT off" was lost if RT asked something at the same moment. While RT asked, the bar with "End" was hidden.
+- **Found by the quality review,** and fixed, each with a test:
+  - A click on "End" while RT read out the choices turned the microphone on again when the sentence was over.
+  - During the first download, "RT on" worked with a Groq key, but then nothing did, not even "RT off". Now a conversation
+    begins only when the speech models are there. With `--text-only`, the window even said that RT hears everything.
+  - "Stop" during a permission only meant no, and the next request ran. Now it stops everything there too.
+  - "બસ" means "enough" and also "bus". Choosing the bus stopped the whole task. Now the choices come first.
+  - Several statements in the plan, the README and this log did not match the code.
+- **Rules broken on purpose,** to see whether a test notices: of the first 45, 39 were noticed, and 5 got a new test. The
+  last one costs only a little time. Of 29 more after the reviews, 26 were noticed. The other three tests proved nothing and were
+  written again.
+- **Tried with the real AI,** without carrying anything out: RT had asked which of two accounts to use. "The second one", "the one from
+  my office", "ઘરવાળું" and "दूसरा वाला" each led to the right account. When a TV spoke instead, RT asked again.
+- **Checked:** 1,032 tests of the core, 103 of the window and 9 of its layout in a real browser.
+- **Not checked:** the owner's own voice, microphone and room. How the four conversation voices sound in Gujarati, because
+  nobody listened yet. They were not made for it, so RT gives them Gujarati in Hindi letters. Tasks with several accounts on a
+  real website.

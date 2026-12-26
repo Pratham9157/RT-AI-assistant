@@ -1,9 +1,11 @@
 /**
  * The voice part of Settings: the language, spoken replies and their voice, and the words that wake RT.
+ *
+ * Each voice can be heard before it is chosen, because no description of a voice replaces listening to it.
  */
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject, type SyntheticEvent } from 'react'
-import type { Recording, Settings, SettingsShown } from '../events'
-import { AlertIcon, DoneIcon, FailedIcon } from '../icons'
+import type { Recording, Settings, SettingsShown, VoiceName } from '../events'
+import { AlertIcon, DoneIcon, FailedIcon, HearIcon } from '../icons'
 import { MOST_WORDS, wordProblem } from '../settings'
 import type { Edits } from '../state'
 import { LANG, scriptOf } from '../text'
@@ -27,15 +29,33 @@ const LANGUAGES: { value: Settings['language']; name: string; own?: string; lett
   { value: 'en', name: 'English', letters: <span className="text-grain-4">A</span> },
 ]
 
-const VOICES: { value: Settings['voice']; name: string }[] = [
-  { value: 'female', name: 'Female' },
-  { value: 'male', name: 'Male' },
+/** The voices in two groups. The words about them say only what is certain. How they sound is for the user to judge. */
+const VOICES: { about: string; voices: { value: VoiceName; name: string; who: string }[] }[] = [
+  {
+    about: 'Made for conversations. One voice for all three languages, but not made for Gujarati, so listen to that part.',
+    voices: [
+      { value: 'ava', name: 'Ava', who: 'Woman' },
+      { value: 'emma', name: 'Emma', who: 'Woman' },
+      { value: 'andrew', name: 'Andrew', who: 'Man' },
+      { value: 'brian', name: 'Brian', who: 'Man' },
+    ],
+  },
+  {
+    about: 'From India. Another speaker for each language, also a real Gujarati one.',
+    voices: [
+      { value: 'swara', name: 'Swara', who: 'Woman' },
+      { value: 'madhur', name: 'Madhur', who: 'Man' },
+    ],
+  },
 ]
 
 interface VoiceSettingsProps {
   shown: SettingsShown
   recording: Recording | null
   meter: RefObject<HTMLProgressElement | null>
+  speaking: boolean // True while RT speaks, also when the user tries a voice.
+  onTry: (voice: VoiceName) => void
+  onHush: () => void
   onEdit: (edits: Edits) => void
   onRecord: (name: string) => void
   onStop: () => void
@@ -43,13 +63,16 @@ interface VoiceSettingsProps {
 }
 
 /** Everything about listening and speaking. */
-export function VoiceSettings({ shown, recording, meter, onEdit, onRecord, onStop, onDelete }: VoiceSettingsProps) {
+export function VoiceSettings(props: VoiceSettingsProps) {
+  const { shown, recording, meter, speaking, onTry, onHush, onEdit, onRecord, onStop, onDelete } = props
   const { settings, recorded_words: recorded, voice } = shown
   const typed = settings.wake_words
   const count = typed.length + recorded.length
   // Without any wake word RT could never wake, so the last one must stay while the wake word is on.
   const locked = settings.wake_word_enabled && count <= 1
   const busy = recording?.status === 'speak'
+  const [tried, setTried] = useState<VoiceName | null>(null) // The voice whose play button was pressed last.
+  const wakeWord = typed[0] ?? recorded[0] ?? 'RT'
 
   return (
     <section aria-labelledby="voice-title" className={`${CARD} flex flex-col gap-6`}>
@@ -69,7 +92,7 @@ export function VoiceSettings({ shown, recording, meter, onEdit, onRecord, onSto
       <fieldset aria-describedby="language-about">
         <legend className="text-lg font-medium compact:text-base">The language you speak</legend>
         <p id="language-about" className="text-sm text-quiet">
-          Without an online key, Automatic often confuses Hindi, Gujarati and Indian English. Choosing one works better.
+          Automatic understands all three, one after the other. If you only ever use one, choosing it is more certain.
         </p>
         <div className="mt-2 grid grid-cols-2 gap-2">
           {LANGUAGES.map(({ value, name, own, letters }) => (
@@ -99,7 +122,7 @@ export function VoiceSettings({ shown, recording, meter, onEdit, onRecord, onSto
       <div className="flex flex-col gap-3">
         <Switch
           label="Spoken replies"
-          about="RT reads its replies aloud. Their text goes to Microsoft’s online voices. When this is off, replies only appear on the screen."
+          about="RT reads its replies aloud. Their text goes to Microsoft’s online voices. When this is off, replies only appear on the screen, and you can only allow something with a click."
           on={settings.voice_replies}
           onChange={(on) => onEdit({ voice_replies: on })}
         />
@@ -107,20 +130,40 @@ export function VoiceSettings({ shown, recording, meter, onEdit, onRecord, onSto
         <fieldset disabled={!settings.voice_replies} aria-describedby="speaker-about">
           <legend className="font-medium">RT’s voice</legend>
           <p id="speaker-about" className="text-sm text-quiet">
-            {settings.voice_replies ? 'Both speak Hindi, Gujarati and English.' : 'Turn on spoken replies to choose a voice.'}
+            {settings.voice_replies
+              ? 'Press play to hear one. In Hindi and Gujarati, RT speaks of itself as a woman or a man to match.'
+              : 'Turn on spoken replies to choose a voice.'}
           </p>
-          <div className="mt-2 grid grid-cols-2 gap-2">
-            {VOICES.map(({ value, name }) => (
-              <Choice key={value} group="voice" checked={settings.voice === value} onChoose={() => onEdit({ voice: value })}>
-                <span className="min-w-0 flex-1">{name}</span>
-              </Choice>
-            ))}
-          </div>
+          {VOICES.map(({ about, voices }) => (
+            <div key={about} className="mt-3">
+              <p className="text-sm text-quiet">{about}</p>
+              <div className="mt-1.5 grid grid-cols-2 gap-2 compact:grid-cols-1">
+                {voices.map(({ value, name, who }) => (
+                  <Voice
+                    key={value}
+                    value={value}
+                    name={name}
+                    who={who}
+                    chosen={settings.voice === value}
+                    playing={speaking && tried === value}
+                    disabled={!voice || !settings.voice_replies || busy}
+                    onChoose={() => onEdit({ voice: value })}
+                    onPlay={() => {
+                      const stop = speaking && tried === value
+                      setTried(stop ? null : value)
+                      if (stop) onHush()
+                      else onTry(value)
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
+          ))}
         </fieldset>
       </div>
       <Switch
         label="Wake word"
-        about={`Say a wake word to call RT without touching the PC. The microphone then stays open, and the sound stays on this PC until RT wakes.${count === 0 ? ' Add a wake word below first.' : ''}`}
+        about={`Say a wake word to call RT without touching the PC. The microphone then stays open, and the sound stays on this PC until RT wakes. Say “${wakeWord} on” to talk on without it, and “${wakeWord} off” when you are done.${count === 0 ? ' Add a wake word below first.' : ''}`}
         on={settings.wake_word_enabled}
         disabled={count === 0 && !settings.wake_word_enabled}
         onChange={(on) => onEdit({ wake_word_enabled: on })}
@@ -153,6 +196,55 @@ export function VoiceSettings({ shown, recording, meter, onEdit, onRecord, onSto
         <Progress recording={recording} wakeOn={settings.wake_word_enabled} meter={meter} />
       </Words>
     </section>
+  )
+}
+
+interface VoiceProps {
+  value: VoiceName
+  name: string
+  who: string
+  chosen: boolean
+  playing: boolean
+  disabled: boolean
+  onChoose: () => void
+  onPlay: () => void
+}
+
+/** One voice: choose it on the left, hear it on the right. While it speaks, its button shows moving lines. */
+function Voice({ value, name, who, chosen, playing, disabled, onChoose, onPlay }: VoiceProps) {
+  return (
+    <div className="relative">
+      <Choice group="voice" checked={chosen} onChoose={onChoose}>
+        {/* The play button lies on this space. It is not inside the label, so pressing it chooses nothing. */}
+        <span aria-hidden className="size-10 shrink-0" />
+        <span className="min-w-0 flex-1 leading-tight">
+          <span className="block font-medium">{name}</span>
+          <span className="block text-sm text-quiet">{who}</span>
+        </span>
+      </Choice>
+      <button
+        type="button"
+        data-voice={value}
+        disabled={disabled}
+        onClick={onPlay}
+        aria-label={playing ? `Stop ${name}` : `Hear ${name}`}
+        title={playing ? 'Stop' : `Hear ${name}`}
+        className={`absolute top-1/2 left-2.5 grid size-10 -translate-y-1/2 place-items-center rounded-full transition-transform hover:scale-110 active:scale-90 disabled:bg-raised disabled:bg-none disabled:text-edge disabled:hover:scale-100 ${
+          playing ? 'bg-ink text-page' : 'powder'
+        }`}
+      >
+        {playing ? (
+          <span aria-hidden className="wave small-wave">
+            <i />
+            <i />
+            <i />
+            <i />
+          </span>
+        ) : (
+          <HearIcon className="size-5" />
+        )}
+      </button>
+    </div>
   )
 }
 

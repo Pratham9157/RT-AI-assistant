@@ -10,12 +10,15 @@ from types import SimpleNamespace
 import websockets
 
 from rt import __main__ as main
+from rt.app import App
 from rt.brain.loop import Brain
 from rt.brain.provider import Call, Reply
 from rt.config import Settings
+from rt.events import Error, Talking
 from rt.notebook import Notebook
 from rt.tools import screen
 
+CALLBACKS = ("on_wake", "on_speech", "on_switch", "on_microphone_lost")
 TRY = "from rt.__main__ import is_first; print(is_first(), flush=True); input()"
 
 
@@ -60,7 +63,7 @@ class PretendAI:
         """Answer like an AI service."""
         if messages[-1]["role"] == "tool":
             return Reply("I will remember that.", [])
-        if messages[-1]["content"].endswith("remember where I park"):
+        if "remember where I park" in messages[-1]["content"]:
             return Reply("", [Call("remember", {"text": "I park on level 3"})])
         return Reply(messages[-1]["content"], [])
 
@@ -125,3 +128,50 @@ def test_all_parts_are_connected(monkeypatch, tmp_path):
         assert asyncio.run(screen.look(b"cat", "What is it?")) == "Gemini saw: What is it? cat"
     finally:
         core.stop()
+
+
+def test_without_voice_there_is_no_conversation(tmp_path):
+    """With --text-only, the button for it explains why, and the window does not say that RT listens."""
+    events = []
+
+    class Hub:
+        """Keeps what the window is told."""
+
+        async def emit(self, event):
+            """Store one event."""
+            events.append(event)
+
+    async def go():
+        """Press the button."""
+        app = App(Hub(), Settings(), None, Notebook(tmp_path / "notebook.json"))
+        silent = main.NoVoice(app)
+        app.connect(None, silent, silent)
+        await app.talk(True)
+
+    asyncio.run(go())
+    assert "--text-only" in next(event.text for event in events if isinstance(event, Error))
+    assert Talking(on=True) not in events
+
+
+def test_the_first_download_is_explained(monkeypatch):
+    """It takes minutes, and RT hears nothing until it is over. So it says when it begins and ends."""
+    sent, given = [], {}
+
+    async def emit(event):
+        """Act as the window."""
+        sent.append(event.text)
+
+    async def steps():
+        """Connect a pretend microphone, and report a download from another thread, as the real one does."""
+        main.make_voice(SimpleNamespace(**dict.fromkeys(CALLBACKS)), SimpleNamespace(emit=emit), Settings())
+        for part in (0.1, 0.5, 1.0):
+            await asyncio.to_thread(given["on_progress"], "ears-in", part)
+            await asyncio.sleep(0.01)
+
+    monkeypatch.setattr("rt.voice.listener.Listener", lambda **parts: given.update(parts))
+    monkeypatch.setattr("rt.voice.speaker.Speaker", lambda *parts: None)
+    asyncio.run(steps())
+    assert sent == [
+        "RT is downloading 676 MB to understand Hindi and Gujarati. This happens only once.",
+        "RT now has everything to understand Hindi and Gujarati.",
+    ]

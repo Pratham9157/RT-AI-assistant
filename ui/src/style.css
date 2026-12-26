@@ -316,6 +316,39 @@
   }
 }
 
+/* The lines of an open conversation. Each one follows the loudness in its own way, the middle ones most,
+   so they look like a voice. At rest they breathe, which shows that RT is still listening. */
+.wave {
+  --level: 0;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 1.75rem;
+  i {
+    --much: calc(1 - abs(sibling-index() - 7) / 8);
+    width: 3px;
+    height: calc(14% + 86% * min(1, var(--level) * 1.6) * var(--much));
+    border-radius: 3px;
+    background: linear-gradient(var(--color-grain-4), var(--color-grain-3), var(--color-grain-2));
+    transition: height 90ms ease-out;
+    animation: breathe 1.8s ease-in-out calc(sibling-index() * 120ms) infinite alternate;
+  }
+}
+/* On the play button of a voice in Settings. Nobody measures the loudness there, so they only breathe. */
+.small-wave {
+  height: 1.25rem;
+  i {
+    height: 45%;
+    background: currentColor;
+    animation-duration: 420ms;
+  }
+}
+@keyframes breathe {
+  to {
+    transform: scaleY(1.7);
+  }
+}
+
 /* The approval's answers fade in for exactly as long as clicks are ignored (see Approval.tsx). */
 @utility arming {
   animation: arm 500ms ease-in both;

@@ -113,13 +113,15 @@ def after_wake_word(text: str, words: Iterable[TypedWord]) -> str | None:
     return None
 
 
-def remove_wake_word(text: str, words: Iterable[TypedWord]) -> str:
-    """Take the wake word off the start of a command. Only for speech that already woke RT."""
+def without_wake_word(text: str, words: Iterable[TypedWord]) -> str | None:
+    """Return a command without the wake word at its start, or None if there is none.
+
+    Only for speech that already woke RT.
+    """
     words = list(words)
     if any(word.spellings == RT_SPELLINGS for word in words):
         words.append(TypedWord("aarti", frozenset(AARTI)))
-    rest = after_wake_word(text, words)
-    return text.strip() if rest is None else rest
+    return after_wake_word(text, words)
 
 
 # ---------- Typed words ----------
@@ -333,7 +335,7 @@ class WakeDetector:
         self.typed: list[TypedWord] = []
         self._phrases: list[list[str]] = []
         if typed:
-            self._vosk = models.vosk_model("en", progress)
+            self._vosk = models.vosk_model(progress)
             for text in typed:
                 phrase = _vosk_words(text, self._vosk)
                 if phrase is None:
@@ -352,6 +354,8 @@ class WakeDetector:
     def begin(self, echo: bool = False) -> None:
         """Get ready for a new sentence. echo means RT is speaking, so its own voice will be heard."""
         self._echo = echo
+        self.said = ""  # What Whisper heard after a typed wake word, if anything.
+        self.maybe: int | None = None  # Where a typed wake word ended for Vosk, also if Whisper disagreed.
         self._heard: list[np.ndarray] = []
         self._length = 0  # Samples so far.
         self._recognizer: Any = None
@@ -377,8 +381,9 @@ class WakeDetector:
         if end is None and self._recorded and self._heard:
             end = self._check_recorded(last or full)
         if end is not None:
-            rest = np.concatenate(self._heard)[end:]
+            rest, said = np.concatenate(self._heard)[end:], self.said
             self.begin(self._echo)
+            self.said = said
             return rest
         # Stop spending effort on a long sentence. While RT speaks there are no clear sentences,
         # so start again instead, which also keeps the memory use small.
@@ -419,6 +424,7 @@ class WakeDetector:
 
     def _confirm(self, start: float, end: float) -> int | None:
         """Stage two: ask Whisper to write down the same sound, and check how it starts."""
+        self.maybe = int(end * audio.MIC_RATE)
         pcm = np.concatenate(self._heard)
         if self._echo:
             # RT may be saying its own name. What it is saying is known, so compare with that.
@@ -439,8 +445,10 @@ class WakeDetector:
             without_timestamps=True,
             max_new_tokens=12,  # Only the first words matter.
         )
-        if after_wake_word(" ".join(segment.text for segment in segments), self.typed) is not None:
-            return int(end * audio.MIC_RATE)
+        after = after_wake_word(" ".join(segment.text for segment in segments), self.typed)
+        if after is not None:
+            self.said = after
+            return self.maybe
         if self._echo:
             self.begin(echo=True)
         else:

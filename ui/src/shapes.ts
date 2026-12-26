@@ -61,6 +61,7 @@ export const DRAWINGS = {
   power: 'M12 3v8M7 6.3a8 8 0 1 0 10 0',
   previous: 'M18.5 5.5v13l-9-6.5ZM6 5.5v13',
   question: 'M8.5 9a3.5 3.5 0 1 1 5 3.2c-1 .6-1.5 1.2-1.5 2.3M12 18v.1',
+  hear: 'M8 5.5v13l10.5-6.5Z',
   running: 'M12 4a8 8 0 1 1-8 8',
   search: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM15.5 15.5l5 5',
   send: 'M12 19V5M6 11l6-6 6 6',
@@ -68,6 +69,7 @@ export const DRAWINGS = {
   sort: `${FOLDER}M8.5 13.5h7M13 11l2.5 2.5L13 16`,
   speaker: `${SPEAKER}M15 9.5a3.8 3.8 0 0 1 0 5M17.8 6.8a8 8 0 0 1 0 10.4`,
   silent: `${SPEAKER}M15.5 9.5l5 5M20.5 9.5l-5 5`,
+  talk: 'M3 10v4M7.5 6.5v11M12 3.5v17M16.5 6.5v11M21 10v4',
   sun:
     'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4' +
     'M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4',
@@ -149,15 +151,17 @@ interface Now {
   word?: string // A wake word that is being recorded.
   time?: string // Of the reminder that rang, if there is one.
   asked?: string // The action of the open question.
+  choosing?: boolean // True while RT asks how to go on.
   newest: ActionCard | null // The newest action of the present request.
   cannot: boolean // True if RT's newest words say that it cannot do something.
   screen: Screen
 }
 
 /** Choose what the grains form right now. */
-export function shapeOf({ look, word, time, asked, newest, cannot, screen }: Now): Shape {
+export function shapeOf({ look, word, time, asked, choosing, newest, cannot, screen }: Now): Shape {
   if (word) return `text:${word}`
   if (asked) return `icon:${drawingOf(asked)}`
+  if (choosing) return 'icon:question'
   switch (look) {
     case 'acting':
       return newest ? `icon:${drawingOf(newest.tool, newest.args)}` : ''

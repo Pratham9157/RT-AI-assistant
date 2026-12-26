@@ -41,6 +41,9 @@ START_TIMEOUT = 20.0  # Seconds to wait for the server before giving up.
 LOCK = "Local\\RT voice assistant"  # Windows gives this name to one program at a time.
 
 
+NO_VOICE = "RT was started without voice. Restart it without --text-only to talk."
+
+
 class NoVoice:
     """Stands in for the voice and microphone when RT runs with --text-only."""
 
@@ -48,7 +51,7 @@ class NoVoice:
         """Keep the app, to explain why the microphone button does nothing."""
         self._app = app
 
-    async def say(self, text: str) -> None:
+    async def say(self, text: str, voice: str | None = None) -> None:
         """Say nothing. The window already shows the text."""
 
     def start(self) -> None:
@@ -57,16 +60,23 @@ class NoVoice:
     def stop(self) -> None:
         """Do nothing, because nothing is playing or listening."""
 
-    def listen_now(self, language: str | None = None) -> None:
+    def talk(self, on: bool) -> None:
+        """Do nothing, because not_ready() has already explained it."""
+
+    def not_ready(self) -> str:
+        """Explain why there can be no conversation."""
+        return NO_VOICE
+
+    def listen_now(self) -> None:
         """Explain why RT is not listening."""
-        reason = "RT was started without voice. Restart it without --text-only to talk."
         # Kept in a variable, because asyncio may otherwise drop a task that nobody holds.
-        self._telling = asyncio.create_task(self._app.on_microphone_lost(reason))
+        self._telling = asyncio.create_task(self._app.on_microphone_lost(NO_VOICE))
 
 
 def make_voice(app: App, hub: Hub, settings: Settings):
     """Create the real voice and microphone, and connect them to RT."""
     # Imported here because these libraries are slow to load and --text-only does not need them.
+    from rt.voice import models
     from rt.voice.listener import Listener
     from rt.voice.speaker import Speaker
 
@@ -78,16 +88,23 @@ def make_voice(app: App, hub: Hub, settings: Settings):
         return lambda *args: asyncio.run_coroutine_threadsafe(make_coroutine(*args), loop)
 
     async def show_download(model: str, part: float) -> None:
-        """Explain once per file why voice is not ready yet."""
+        """Explain once per model why voice is not ready yet, and say when it is."""
+        size = round(sum(size for _, size, _ in models.MODELS[model]) / 1_000_000)
         if part < 1 and model not in announced:
             announced.add(model)
-            await hub.emit(Message(role="rt", text=f"Downloading {model} for voice. This happens only once."))
+            text = f"RT is downloading {size} MB to {models.NEEDED_TO[model]}. This happens only once."
+            await hub.emit(Message(role="rt", text=text))
+        elif part >= 1 and model in announced:
+            announced.remove(model)
+            text = f"RT now has everything to {models.NEEDED_TO[model]}."
+            await hub.emit(Message(role="rt", text=text))
 
     show_level = on_loop(lambda value: hub.emit(Level(value=value)))
     speaker = Speaker(show_level, settings)
     listener = Listener(
         on_wake=on_loop(app.on_wake),
         on_text=on_loop(app.on_speech),
+        on_switch=on_loop(app.on_switch),
         on_level=show_level,
         is_speaking=lambda: speaker.speaking,
         settings=settings,
@@ -181,7 +198,7 @@ class Core:
         settings.start_with_windows = starts_with_windows()
         hub, notebook = Hub(), Notebook()
         app = App(hub, settings, self, notebook)
-        brain = Brain(app.gate, app.emit, settings, notebook=notebook)
+        brain = Brain(app.gate, app.emit, settings, notebook, app.ask_user)
         # Actions are plain functions, so the parts they need are handed to them here.
         rt.tools.memory.notebook = notebook
         rt.tools.screen.settings, rt.tools.screen.look = settings, brain.look

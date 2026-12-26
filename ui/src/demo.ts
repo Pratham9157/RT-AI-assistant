@@ -21,6 +21,7 @@ export function startDemo(listener: Listener, kind: string): Link {
   let run = 0 // Goes up on every stop, so an older script notices that it is no longer wanted.
   let ids = 0
   let answerQuestion: ((approved: boolean) => void) | null = null
+  let choose: ((text: string) => void) | null = null
 
   /** Play the whole story again and again, until stopped. */
   async function play(): Promise<void> {
@@ -92,8 +93,28 @@ export function startDemo(listener: Listener, kind: string): Link {
       return approved
     }
 
+    /** Ask how to go on, and return the answer. Without one, the demo gives the usual answer by itself. */
+    const pick = async (question: string, choices: string[], usual: string, patience = 7) => {
+      const id = `demo-${++ids}`
+      be('asking')
+      onEvent({ type: 'choice', id, question, choices, outside_text: kind === 'choice', expires_in: 180 })
+      const chosen = await new Promise<string>((resolve) => {
+        choose = resolve
+        setTimeout(resolve, patience * 1000, usual)
+      })
+      choose = null
+      if (mine !== run) throw new Stopped()
+      onEvent({ type: 'choice_closed', id })
+      return chosen
+    }
+
+    const accounts = ['asha@home.example', 'asha@work.example', 'Use another account']
     try {
       if (kind === 'ringing') return // Only the reminders, without a story.
+      if (kind === 'talk') return onEvent({ type: 'talking', on: true })
+      // With all that can appear around it, for the tests of the layout.
+      if (kind === 'choice') onEvent({ type: 'talking', on: true })
+      if (kind === 'choice') await pick('કયું એકાઉન્ટ ખોલું? There are three of them.', accounts, accounts[0]!, 60)
       if (kind === 'question') await ask('delete_file', { path: 'C:\\Users\\Demo\\notes.txt' }, 'risky', 'Moved to the Recycle Bin.', false, 60)
       for (;;) {
         // Gujarati: open an app.
@@ -108,6 +129,18 @@ export function startDemo(listener: Listener, kind: string): Link {
         await hear('आवाज़ चालीस कर दो')
         await act('set_volume', { percent: 40 }, 'The volume is 40%.')
         await reply('आवाज़ अब चालीस प्रतिशत है।')
+
+        // An open conversation: no wake word is needed any more. RT asks which account it should use.
+        onEvent({ type: 'talking', on: true })
+        await wait(1.5)
+        await hear('મારું જીમેલ ખોલો')
+        await act('open_website', { url: 'https://mail.google.com' }, 'Opened in the browser.')
+        await act('read_screen', {}, 'Choose an account')
+        const account = await pick('બે એકાઉન્ટ છે. કયું ખોલું?', accounts, 'બીજું વાળું')
+        await act('click', { window: 'Google - Edge', control: account }, 'Clicked.')
+        await reply('જીમેલ ખુલી ગયું છે.')
+        onEvent({ type: 'talking', on: false })
+        await wait(2)
 
         // Hindi: find a file, switch to another AI, and delete after asking.
         await hear('मेरी पुरानी रिपोर्ट ढूँढकर हटा दो')
@@ -205,6 +238,13 @@ export function startDemo(listener: Listener, kind: string): Link {
     send(message) {
       if (settings.handle(message) || notebook.handle(message) || pc.handle(message)) return true
       if (message.type === 'answer') answerQuestion?.(message.approved)
+      else if (message.type === 'choose') choose?.(message.text)
+      else if (message.type === 'text' && choose) choose(message.text)
+      else if (message.type === 'talk') listener.onEvent({ type: 'talking', on: message.on })
+      else if (message.type === 'try_voice') {
+        listener.onEvent({ type: 'state', state: 'speaking' })
+        setTimeout(() => listener.onEvent({ type: 'state', state: 'idle' }), 4000)
+      }
       else if (message.type === 'stop') {
         run++ // Ends the script at its next step.
         listener.onEvent({ type: 'state', state: 'idle' })

@@ -10,6 +10,7 @@ import { useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExtern
 import { StatusMark } from './components/Actions'
 import { AiPicker } from './components/AiPicker'
 import { Approval } from './components/Approval'
+import { Choose } from './components/Choose'
 import { ColourDots } from './components/Colours'
 import { CommandBar } from './components/CommandBar'
 import { ControlsSide } from './components/ControlsSide'
@@ -23,6 +24,7 @@ import { Orbit } from './components/Orbit'
 import { Ringing } from './components/Ringing'
 import { SettingsScreen } from './components/SettingsScreen'
 import { Announcer, ConnectionNotice, Detail, detailOf, Problems, ProviderNote, StateLabel, StateWord } from './components/Status'
+import { Talk } from './components/Talk'
 import { Tabs, type Tab } from './components/Tabs'
 import { useStill } from './components/useStill'
 import type { Link, Listener } from './connection'
@@ -61,7 +63,9 @@ const TOP_BUTTON =
 function lookOf(state: WindowState): Look {
   if (state.connection !== 'open' && state.connection !== 'demo') return 'offline'
   if (state.questions.length > 0) return 'asking'
-  return state.rt === 'idle' && ringingOf(state).length > 0 ? 'ringing' : state.rt
+  if (state.rt !== 'idle') return state.rt
+  if (ringingOf(state).length > 0) return 'ringing'
+  return state.talking ? 'listening' : 'idle'
 }
 
 /** The two sides. In a large window they are as high as everything under the top bar. */
@@ -91,6 +95,7 @@ export function App({ demo, start }: AppProps) {
   const title = useRef<HTMLHeadingElement>(null) // Of the screen on top, if there is one.
   const page = useRef<HTMLDivElement>(null) // Everything that is not a screen or a question.
   const meter = useRef<HTMLProgressElement>(null)
+  const wave = useRef<HTMLSpanElement>(null) // The lines of an open conversation.
   const compact = useCompact()
 
   // Connect once, and disconnect when the window closes.
@@ -101,6 +106,7 @@ export function App({ demo, start }: AppProps) {
         if (event.type !== 'level') return dispatch({ kind: 'event', event, now: performance.now() })
         orb.current?.hear(event.value)
         if (meter.current) meter.current.value = event.value
+        wave.current?.style.setProperty('--level', String(event.value))
       },
       onConnection: (connection, retryAt) => dispatch({ kind: 'connection', connection, retryAt }),
     })
@@ -152,6 +158,7 @@ export function App({ demo, start }: AppProps) {
   }
 
   const look = lookOf(state)
+  const wakeWord = shown?.settings.wake_words[0] ?? shown?.recorded_words[0]
   const connected = state.connection === 'open' || demo
   const question = state.questions[0] // The oldest question first.
   const dimmed = question ? 'opacity-25' : '' // Everything except the question steps back.
@@ -165,6 +172,7 @@ export function App({ demo, start }: AppProps) {
     word: teaching,
     time: ringing[0] && clockOf(ringing[0].at),
     asked: question?.tool,
+    choosing: state.choice !== null,
     newest: action,
     cannot: line?.cannot === true && line.key >= state.since,
     screen: state.screen,
@@ -184,10 +192,21 @@ export function App({ demo, start }: AppProps) {
       send={send}
     />
   )
+  const choice = state.choice && (
+    <Choose
+      key={state.choice.id}
+      choice={state.choice}
+      listening={state.rt === 'listening' || state.talking}
+      onChoose={(text) => {
+        send({ type: 'choose', id: state.choice!.id, text })
+        ;(screenOpen ? title : box).current?.focus() // The clicked button disappears.
+      }}
+    />
+  )
   // The window comes forward by itself when a reminder rings, RT hears its name or asks something. A click
   // or key that was meant for another program must then not lock the PC or start a routine. Nor may the
   // second click on "No" reach what is under the question.
-  const { early } = useStill(page, `${ringing.map((each) => each.id + each.at)} ${state.calls} ${question?.id}`)
+  const { early } = useStill(page, `${ringing.map((each) => each.id + each.at)} ${state.calls} ${question?.id} ${state.choice?.id}`)
   /** Drop what came too early, and all repeats of a key that is held down. Stopping always works. */
   function careful(event: SyntheticEvent): void {
     const { nativeEvent: native } = event
@@ -207,10 +226,11 @@ export function App({ demo, start }: AppProps) {
   const announcer = <Announcer announcements={state.announcements} langOf={(line) => LANG[scriptOf(line)]} />
   const frame = {
     covered: question !== undefined,
-    listening: state.rt === 'listening',
+    listening: state.rt === 'listening' || state.talking,
     notices: (
       <>
         {reminders}
+        {choice}
         {notices}
         {/* Silent during a recording, because RT could record the screen reader's voice. */}
         {!question && teaching === undefined && announcer}
@@ -228,7 +248,7 @@ export function App({ demo, start }: AppProps) {
         actions={state.actions}
         line={line}
         colours={colours}
-        layout={`${tab}/${state.questions.length}/${compact}/${screenOpen}/${state.problems.map((each) => each.key)}/${ringing.length}`}
+        layout={`${tab}/${state.questions.length}/${compact}/${screenOpen}/${state.problems.map((each) => each.key)}/${ringing.length}/${state.choice?.id}/${state.talking}`}
         handle={orb}
       />
       {/* A screen covers everything except RT, so this part fades out completely. */}
@@ -328,12 +348,13 @@ export function App({ demo, start }: AppProps) {
             >
               <div data-orb-slot className="relative min-h-0 w-full flex-1">
                 {look === 'idle' && state.lines.length === 0 && !screenOpen && (
-                  <Orbit word={shown?.settings.wake_word_enabled ? (shown.settings.wake_words[0] ?? shown.recorded_words[0]) : undefined} />
+                  <Orbit word={shown?.settings.wake_word_enabled ? wakeWord : undefined} />
                 )}
               </div>
               <Detail look={look} state={state} />
-              <Conversation lines={state.lines} />
-              {ringing.length === 0 && <Examples onTry={tryExample} />}
+              <Conversation lines={state.lines} room={`${ringing.length}/${state.choice?.id}/${state.talking}`} />
+              {/* Not while RT asks something, because an example is no answer to it. */}
+              {ringing.length === 0 && !state.choice && <Examples onTry={tryExample} />}
             </main>
             <aside
               {...guarded}
@@ -356,6 +377,15 @@ export function App({ demo, start }: AppProps) {
           className={`relative z-10 mx-auto flex w-full max-w-2xl flex-col gap-2 pt-2 transition-opacity duration-300 roomy:col-start-2 roomy:row-start-4 ${dimmed}`}
         >
           {!screenOpen && notices}
+          {!screenOpen && choice}
+          <Talk
+            on={state.talking}
+            choosing={state.choice !== null}
+            word={wakeWord}
+            connected={connected}
+            wave={wave}
+            onEnd={() => send({ type: 'talk', on: false })}
+          />
           {!compact && state.provider?.note && (
             <p className="text-center text-sm text-balance text-quiet">{state.provider.note}</p>
           )}
@@ -364,8 +394,11 @@ export function App({ demo, start }: AppProps) {
             onText={setText}
             onSend={sendText}
             onListen={() => send({ type: 'listen' })}
+            onTalk={() => send({ type: 'talk', on: !state.talking })}
             onStop={() => send({ type: 'stop' })}
             rt={state.rt}
+            talking={state.talking}
+            choosing={state.choice !== null}
             connected={connected}
             box={box}
           >

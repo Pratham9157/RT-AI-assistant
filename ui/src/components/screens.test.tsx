@@ -28,7 +28,7 @@ const saved: SettingsShown = {
     wake_word_enabled: false,
     wake_words: ['RT'],
     voice_replies: true,
-    voice: 'female',
+    voice: 'ava',
     language: 'auto',
     routines: [{ name: 'Good night', steps: 'Lock the PC' }],
     pictures_enabled: false,
@@ -155,25 +155,41 @@ test('a second quick change keeps the first one, also while older answers arrive
 test('a changed voice is saved, and all other settings stay the same', () => {
   const others = { ...saved.settings, wake_words: ['RT', 'Jarvis'], language: 'hi' as const, claude_code_enabled: true }
   open({ settings: others })
-  expect(control<HTMLInputElement>('Female').checked).toBe(true)
-  click('Male')
-  expect(all('save_settings')).toEqual([{ type: 'save_settings', settings: { ...others, voice: 'male' } }])
-  expect(control<HTMLInputElement>('Male').checked).toBe(true)
+  expect(control<HTMLInputElement>('Ava').checked).toBe(true)
+  click('Madhur')
+  expect(all('save_settings')).toEqual([{ type: 'save_settings', settings: { ...others, voice: 'madhur' } }])
+  expect(control<HTMLInputElement>('Madhur').checked).toBe(true)
   expect(control<HTMLInputElement>('हिन्दी').checked).toBe(true) // The two groups do not affect each other.
 })
 
 test('without spoken replies the voice cannot be changed, and the screen says why', () => {
   open()
   const about = () => document.querySelector('#speaker-about')!.textContent
-  expect(about()).toBe('Both speak Hindi, Gujarati and English.')
+  expect(about()).toContain('Press play to hear one.')
   click('Spoken replies')
   expect(about()).toBe('Turn on spoken replies to choose a voice.')
-  click('Male')
+  click('Brian')
+  click('Hear Brian')
   expect(lastSave()).toEqual({ ...saved.settings, voice_replies: false }) // Still the save of the switch.
-  expect(control<HTMLInputElement>('Female').checked).toBe(true) // The earlier choice is kept.
+  expect(all('try_voice')).toEqual([])
+  expect(control<HTMLInputElement>('Ava').checked).toBe(true) // The earlier choice is kept.
   click('Spoken replies')
-  click('Male')
-  expect(lastSave()).toEqual({ ...saved.settings, voice: 'male' })
+  click('Brian')
+  expect(lastSave()).toEqual({ ...saved.settings, voice: 'brian' })
+})
+
+test('each voice can be heard and stopped, without choosing it', () => {
+  open()
+  click('Hear Emma')
+  expect(all('try_voice')).toEqual([{ type: 'try_voice', voice: 'emma' }])
+  expect(control('Stop Emma')).toBeUndefined() // Not before RT really speaks.
+  tell({ type: 'state', state: 'speaking' })
+  expect(control('Hear Ava')).toBeDefined() // Only the one that plays can be stopped.
+  click('Stop Emma')
+  expect(all('stop')).toHaveLength(1)
+  expect(all('save_settings')).toEqual([])
+  tell({ type: 'state', state: 'idle' })
+  expect(control('Hear Emma')).toBeDefined()
 })
 
 test('a change the core did not keep is taken back on the screen', () => {
@@ -383,6 +399,39 @@ test('a reminder rings on top of Settings too, and screen readers hear it once, 
   tell({ ...book, reminders: [rang, { ...rang, id: 's', text: 'Second' }] })
   expect(document.querySelector('[role=alertdialog]')!.textContent).toContain('Reminder: Second')
   expect(told()).toEqual(['Reminder: Second'])
+})
+
+test('RT can ask how to go on while Settings are open, and says "say it" only while it listens', () => {
+  open()
+  tell({ type: 'choice', id: 'w', question: 'Which account?', choices: ['Home'], outside_text: false, expires_in: 180 })
+  const settings = document.querySelector('dialog')!
+  expect(settings.textContent).toContain('Which account?')
+  expect(settings.textContent).toContain('Pick one, or type')
+  tell({ type: 'state', state: 'listening' })
+  expect(settings.textContent).toContain('Pick one, say it')
+})
+
+test('a click just after RT has asked does not reach the other controls', () => {
+  open()
+  escape()
+  pass(1000)
+  press(control('Lock the PC'))
+  expect(all('use_pc')).toHaveLength(1)
+  tell({ type: 'choice', id: 'w', question: 'Which account?', choices: ['Home'], outside_text: false, expires_in: 180 })
+  press(control('Lock the PC'))
+  expect(all('use_pc')).toHaveLength(1)
+  pass(1000)
+  press(control('Lock the PC'))
+  expect(all('use_pc')).toHaveLength(2)
+})
+
+test('the bar of a conversation says how to end it with the wake word that the user has', () => {
+  const bar = () => document.querySelector('[aria-label="Open conversation"]')!.textContent
+  open({ settings: { ...saved.settings, wake_words: ['Jarvis'] } })
+  tell({ type: 'talking', on: true })
+  expect(bar()).toContain('“Jarvis off”')
+  tell({ ...saved, settings: { ...saved.settings, wake_words: [] } })
+  expect(bar()).not.toContain('off')
 })
 
 // ---------- The Notebook ----------

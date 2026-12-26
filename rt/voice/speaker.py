@@ -3,6 +3,11 @@
 How it works: the reply is split into sentences. Each is sent to Microsoft's online voices, a few
 at a time, and playing starts as soon as the first one is ready. If the service fails, a voice
 installed in Windows is used instead.
+
+Which voices: Ava, Emma, Andrew and Brian were made for conversations and speak many languages, so RT stays
+the same person when the language changes. They skip Gujarati letters, though. Those are written in Hindi
+letters for them, which stand for the same sounds. Swara and Madhur are Microsoft's voices for India, with a
+partner for each other language.
 """
 
 import asyncio
@@ -19,14 +24,28 @@ import edge_tts
 import numpy as np
 import soundfile
 
-from rt.config import Settings
+from rt.config import MALE_VOICES, Settings, VoiceName
 from rt.voice import audio
 
 Language = Literal["hi", "gu", "en"]
 
-VOICES: dict[str, dict[Language, str]] = {
-    "female": {"hi": "hi-IN-SwaraNeural", "gu": "gu-IN-DhwaniNeural", "en": "en-IN-NeerjaNeural"},
-    "male": {"hi": "hi-IN-MadhurNeural", "gu": "gu-IN-NiranjanNeural", "en": "en-IN-PrabhatNeural"},
+INDIAN_WOMAN: dict[Language, str] = {
+    "hi": "hi-IN-SwaraNeural",
+    "gu": "gu-IN-DhwaniNeural",
+    "en": "en-IN-NeerjaExpressiveNeural",
+}
+INDIAN_MAN: dict[Language, str] = {
+    "hi": "hi-IN-MadhurNeural",
+    "gu": "gu-IN-NiranjanNeural",
+    "en": "en-IN-PrabhatNeural",
+}
+VOICES: dict[VoiceName, dict[Language, str]] = {
+    **{  # One voice for all languages.
+        name: dict.fromkeys(("hi", "gu", "en"), f"en-US-{name.title()}MultilingualNeural")
+        for name in ("ava", "emma", "andrew", "brian")
+    },
+    "swara": INDIAN_WOMAN,
+    "madhur": INDIAN_MAN,
 }
 # Windows language codes, best match first. English prefers India, then Britain, then the US.
 WINDOWS_CODES: dict[Language, list[str]] = {"hi": ["439"], "gu": ["447"], "en": ["4009", "809", "409"]}
@@ -119,12 +138,16 @@ def split(text: str) -> list[Piece]:
 # ---------- Making the sound ----------
 
 
-async def _online_voice(piece: Piece, voice: str) -> np.ndarray:
-    """Ask Microsoft's voice service to read some text."""
+def _in_hindi_letters(text: str) -> str:
+    """Write Gujarati with Hindi letters. Unicode keeps both alphabets in the same order, 384 places apart."""
+    return "".join(chr(ord(c) - 384) if "\u0a80" <= c <= "\u0aff" else c for c in text)
+
+
+async def _online_voice(piece: Piece, name: str) -> np.ndarray:
+    """Ask one of Microsoft's voices to read some text."""
+    text = _in_hindi_letters(piece.text) if "Multilingual" in name else piece.text
     # Its own retries are off because Speaker._fetch already retries every kind of failure.
-    request = edge_tts.Communicate(
-        piece.text, VOICES[voice][piece.language], connect_timeout=5, receive_timeout=10, max_retries=0
-    )
+    request = edge_tts.Communicate(text, name, connect_timeout=5, receive_timeout=10, max_retries=0)
     mp3 = b"".join([chunk["data"] async for chunk in request.stream() if chunk["type"] == "audio"])
     samples, rate = soundfile.read(io.BytesIO(mp3), dtype="float32")
     if rate != audio.VOICE_RATE:  # Playing it anyway would change the pitch.
@@ -246,12 +269,12 @@ class Speaker:
         self._replies: set[asyncio.Task[None]] = set()  # Replies being spoken or waiting.
         self._playback: _Playback | None = None
 
-    async def say(self, text: str) -> None:
-        """Speak some text. Returns when it is finished or stopped.
+    async def say(self, text: str, voice: VoiceName | None = None) -> None:
+        """Speak some text. Returns when it is finished or stopped. Without a voice, the chosen one speaks.
 
         Raises NoVoiceError if no voice can speak it. The text is then only shown.
         """
-        reply = asyncio.create_task(self._speak(split(text)))
+        reply = asyncio.create_task(self._speak(split(text), voice or self._settings.voice))
         self._replies.add(reply)
         try:
             await asyncio.wait({reply})
@@ -275,10 +298,10 @@ class Speaker:
         if self._playback:
             self._playback.silence()
 
-    async def _speak(self, pieces: list[Piece]) -> None:
+    async def _speak(self, pieces: list[Piece], voice: VoiceName) -> None:
         """Prepare all sentences side by side, and play them in order."""
         async with self._turn:
-            sounds = [asyncio.create_task(self._fetch(piece)) for piece in pieces]
+            sounds = [asyncio.create_task(self._fetch(piece, voice)) for piece in pieces]
             try:
                 for piece, sound in zip(pieces, sounds, strict=True):
                     samples = await sound
@@ -301,16 +324,18 @@ class Speaker:
                 self.speaking = False
                 self._on_level(0.0)
 
-    async def _fetch(self, piece: Piece) -> np.ndarray:
+    async def _fetch(self, piece: Piece, voice: VoiceName) -> np.ndarray:
         """Get the sound for one sentence, from the online service or else from Windows."""
-        voice = self._settings.voice
+        is_male = voice in MALE_VOICES
         async with self._requests:
             for attempt in range(1, TRIES + 1):
+                # The last try goes to the other kind of voice, in case the service has a problem with one.
+                names = VOICES[voice] if attempt < TRIES else INDIAN_MAN if is_male else INDIAN_WOMAN
                 try:
-                    return await _online_voice(piece, voice)
+                    return await _online_voice(piece, names[piece.language])
                 except (aiohttp.ClientConnectorError, TimeoutError):
                     break  # The service cannot be reached at all, so more tries only add a delay.
                 except Exception:  # Refused, cut off, or damaged sound. Usually works next time.
                     if attempt < TRIES:
                         await asyncio.sleep(RETRY_DELAY * attempt)
-        return await asyncio.to_thread(_windows_voice, piece, voice)
+        return await asyncio.to_thread(_windows_voice, piece, "male" if is_male else "female")

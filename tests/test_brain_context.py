@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from rt.brain.context import ROOM, with_context
+from rt.brain.context import ANSWER_IN, OVERHEARD, ROOM, with_context
 from rt.brain.loop import Brain
 from rt.brain.provider import Call, ProviderFailed, Reply
 from rt.config import Routine, Settings
@@ -31,31 +31,47 @@ def test_the_ai_learns_the_time_notes_and_routines(notebook):
     assert "Now: Saturday 2026-12-26 14:05" in lines
     assert '"Mum says \\"hi\\""' in lines
     # The line break inside the steps cannot start a new line that looks like something else.
-    assert json.loads(lines[-3]) == NIGHT.model_dump()
-    assert lines[-1] == "ક્રોમ ખોલો"
+    assert json.loads(lines[-4]) == NIGHT.model_dump()
+    assert lines[-2:] == ["ક્રોમ ખોલો", ANSWER_IN["gu"]]
 
 
 def test_empty_parts_are_left_out(notebook):
     """Ollama users wait for every word, so a new user's request stays short."""
-    assert len(with_context("hi", "ollama", notebook, [], NOW)) < 120
+    assert len(with_context("hi", "ollama", notebook, [], NOW)) < 360
 
 
 @pytest.mark.parametrize("said", ["શુભ રાત્રી", " શુભ  રાત્રી! "])
 def test_the_name_of_a_routine_means_its_steps(notebook, said):
     """The button in the window sends only the name, and small models then need to be told."""
     asked = with_context(said, "gemini", notebook, [Routine(name="Work", steps="x"), NIGHT], NOW)
-    last = asked.split("\n")[-1]
+    last = asked.split("\n")[-2]  # Before the line about the language.
     assert "routine" in last and json.dumps(NIGHT.steps, ensure_ascii=False) in last
     # Words that only contain the name are an ordinary request.
     other = with_context(f"{said} means what?", "gemini", notebook, [NIGHT], NOW)
-    assert other.endswith("means what?")
+    assert "means what?\n(RT adds: the user speaks Gujarati" in other
+
+
+@pytest.mark.parametrize(
+    ("said", "language"), [("क्रोम खोलो", "hi"), ("Chrome ખોલો", "gu"), ("open Chrome", "en")]
+)
+def test_the_ai_is_told_the_language(notebook, said, language):
+    """Some AIs answered Gujarati or English in Hindi. English letters can be any of the three languages."""
+    asked = with_context(said, "gemini", notebook, [], NOW)
+    assert asked.endswith(f"{said}\n{ANSWER_IN[language]}")
+
+
+def test_overheard_words_are_marked(notebook):
+    """In an open conversation the AI must know that a TV may be speaking. A routine is always for RT."""
+    assert OVERHEARD in with_context("hi", "gemini", notebook, [NIGHT], NOW, overheard=True)
+    assert OVERHEARD not in with_context(NIGHT.name, "gemini", notebook, [NIGHT], NOW, overheard=True)
+    assert OVERHEARD not in with_context("hi", "gemini", notebook, [NIGHT], NOW)
 
 
 def test_names_without_letters_are_not_mixed_up(notebook):
     """Punctuation is ignored, so two names made only of signs would otherwise be the same."""
     moon = Routine(name="🌙", steps="Lock the PC.")
-    assert with_context("🌙", "gemini", notebook, [moon], NOW).endswith('"Lock the PC.")')
-    assert with_context("???", "gemini", notebook, [moon], NOW).endswith("???")
+    assert with_context("🌙", "gemini", notebook, [moon], NOW).split("\n")[-2].endswith('"Lock the PC.")')
+    assert with_context("???", "gemini", notebook, [moon], NOW).split("\n")[-2] == "???"
 
 
 def test_reminders_that_rang_are_known(notebook):
@@ -125,7 +141,7 @@ def test_each_request_takes_them_along_and_forgets_them(notebook, monkeypatch):
     second = FakeAI(Reply("Level 3.", []), Reply("Yes.", []), Reply("I do not know.", []))
     settings = Settings(provider_order=["gemini", "groq"], routines=[NIGHT])
     ais = {"gemini": first, "groq": second}
-    brain = Brain(SafetyGate(emit), emit, settings, notebook=notebook, ais=ais)
+    brain = Brain(SafetyGate(emit), emit, settings, notebook, None, ais)
 
     async def talk():
         """Ask twice, forget the note, and ask again."""
@@ -139,7 +155,7 @@ def test_each_request_takes_them_along_and_forgets_them(notebook, monkeypatch):
     asyncio.run(talk())
     for seen in (first.seen[0][0], first.seen[1][0], second.seen[0][0]):
         assert "parked on level 3" in seen["content"] and NIGHT.name in seen["content"]
-        assert f"{datetime.now().year}-" in seen["content"] and seen["content"].endswith("where is my car")
+        assert f"{datetime.now().year}-" in seen["content"] and "\nwhere is my car\n" in seen["content"]
     # Ollama rereads everything after the first change, so the steps of one request must begin the same.
     assert first.seen[1][: len(first.seen[0])] == first.seen[0]
     # The conversation holds the user's own words, without the notes.

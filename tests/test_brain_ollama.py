@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from rt.brain import ollama
+from rt.brain.ask_user import ASK_USER
 from rt.brain.cannot import CANNOT_DO
 from rt.brain.loop import Brain
 from rt.brain.ollama import MODEL, Ollama
@@ -162,7 +163,7 @@ def test_a_proxy_never_sees_the_conversation(actions, monkeypatch):
         monkeypatch.delenv("NO_PROXY", raising=False)
         address = f"http://127.0.0.1:{here.sockets[0].getsockname()[1]}"
         monkeypatch.setattr(ollama, "ADDRESS", address)
-        ai = Brain(SafetyGate(None), None, Settings(), EMPTY)._ais["ollama"]
+        ai = Brain(SafetyGate(None), None, Settings(), EMPTY, None)._ais["ollama"]
         reply = await ai.ask("", [{"role": "user", "content": "hi"}], actions)
         # An ordinary client does use the proxy, so this test can really fail.
         async with httpx.AsyncClient() as ordinary:
@@ -193,9 +194,9 @@ def test_ollama_reads_the_instructions_early_only_if_it_answers_first(order, war
 
     settings = Settings(provider_order=order)
     ais = {"ollama": AI(), "gemini": AI()}
-    asyncio.run(Brain(SafetyGate(None), None, settings, EMPTY, ais).warm_up())
+    asyncio.run(Brain(SafetyGate(None), None, settings, EMPTY, None, ais).warm_up())
     # The same list as in a real request, or Ollama would have to read everything again.
-    offered = [*(tool for tool in TOOLS.values() if tool.name != "look_at_window"), CANNOT_DO]
+    offered = [*(tool for tool in TOOLS.values() if tool.name != "look_at_window"), ASK_USER, CANNOT_DO]
     assert asked == [offered] * warmed
 
 

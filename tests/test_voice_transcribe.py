@@ -1,12 +1,13 @@
 """Tests for speech to text. The internet and the speech models are replaced with fakes."""
 
 import json
+import threading
 
 import httpx
 import numpy as np
 import pytest
 
-from rt.voice import audio, transcribe
+from rt.voice import offline, transcribe
 from rt.voice.transcribe import CannotTranscribeError
 
 SPEECH = np.full(16_000, 7000, np.int16)
@@ -46,14 +47,58 @@ def online(monkeypatch):
 
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", answer)
     monkeypatch.setattr(transcribe.config, "get_key", lambda name: here.keys.get(name))
-    monkeypatch.setattr(transcribe, "_offline", lambda pcm, language: "offline text")
+    # The models of this PC are still being downloaded, or an online service would never be asked.
+    monkeypatch.setattr(offline, "ready", lambda language: False)
+    monkeypatch.setattr(offline, "transcribe", lambda pcm, language, lately: ["offline text"])
+    here.prepared = []
+    monkeypatch.setattr(offline, "prepare", lambda language, progress=None: here.prepared.append(language))
+    monkeypatch.setattr(transcribe.models, "remove_old", lambda: None)
     transcribe._resting.clear()
     return here
 
 
-def test_groq_is_used_first(online):
+def test_this_pc_is_used_first(online, monkeypatch):
+    """Once the models are there, no speech leaves the PC, even with keys."""
+    monkeypatch.setattr(offline, "ready", lambda language: True)
+    assert transcribe.transcribe(SPEECH) == ["offline text"]
+    assert online.requests == []
+
+
+def test_private_speech_never_leaves_the_pc(online):
+    """What an open conversation hears is not sent, not even while the models are still being downloaded."""
+    with pytest.raises(CannotTranscribeError, match="still downloading"):
+        transcribe.transcribe(SPEECH, private=True)
+    assert online.requests == []
+
+
+def test_the_sound_before_the_command_stays_here(online, monkeypatch):
+    """It helps the models of this PC. Other people may be heard in it, so no service gets it."""
+    before, heard = np.full(8_000, 1234, np.int16), []
+    transcribe.transcribe(SPEECH, before=before)
+    assert before[:10].tobytes() not in online.requests[0].content
+    monkeypatch.setattr(offline, "ready", lambda language: True)
+    monkeypatch.setattr(offline, "transcribe", lambda pcm, *args: heard.append(len(pcm)) or ["text"])
+    transcribe.transcribe(SPEECH, before=before)
+    assert heard == [24_000]
+
+
+def test_a_broken_model_is_replaced_by_a_service(online, monkeypatch):
+    """A damaged file must not make RT deaf if there is another way."""
+
+    def broken(*args):
+        """Fail like a damaged model."""
+        raise RuntimeError("damaged")
+
+    monkeypatch.setattr(offline, "ready", lambda language: True)
+    monkeypatch.setattr(offline, "transcribe", broken)
+    assert transcribe.transcribe(SPEECH) == ["open chrome"]
+    with pytest.raises(CannotTranscribeError, match="damaged"):
+        transcribe.transcribe(SPEECH, private=True)
+
+
+def test_groq_is_the_first_service(online):
     """With a Groq key, the speech goes to Groq only, and the chosen language is passed on."""
-    assert transcribe.transcribe(SPEECH, "hi") == "open chrome"
+    assert transcribe.transcribe(SPEECH, "hi") == ["open chrome"]
     (request,) = online.requests
     assert request.url == "https://api.groq.com/openai/v1/audio/transcriptions"
     assert request.headers["authorization"] == "Bearer groq-secret"
@@ -64,7 +109,7 @@ def test_groq_is_used_first(online):
 def test_gemini_is_next_and_must_not_keep_the_speech(online):
     """A failure at Groq moves on to Gemini, which is told not to store the request."""
     online.groq = httpx.Response(429)
-    assert transcribe.transcribe(SPEECH) == "ક્રોમ ખોલો"
+    assert transcribe.transcribe(SPEECH) == ["ક્રોમ ખોલો"]
     body = json.loads(online.requests[-1].content)
     assert body["store"] is False and body["model"] == "gemini-transcribe-1"
     # Groq is left alone for a while, so the next command is not delayed.
@@ -73,19 +118,41 @@ def test_gemini_is_next_and_must_not_keep_the_speech(online):
 
 
 @pytest.mark.parametrize(
-    "problem", [httpx.ConnectError("no internet"), httpx.Response(200, json={"new": "format"})]
+    "problem", [httpx.ConnectError("no internet"), httpx.Response(200, json={"new": "format"}), None]
 )
-def test_offline_is_the_last_resort(online, problem):
-    """Without internet, or with an answer in an unknown format, this PC does the work."""
+def test_a_command_never_waits_for_the_download(online, problem):
+    """It would be carried out minutes later, when nobody expects it. RT says so at once, and downloads on."""
     online.groq = online.gemini = problem
-    assert transcribe.transcribe(SPEECH) == "offline text"
+    if problem is None:
+        online.keys.clear()
+    with pytest.raises(CannotTranscribeError, match="Please type for now"):
+        transcribe.transcribe(SPEECH, "gu")
+    transcribe._download.join(3)
+    assert online.prepared == ["gu"]
+    assert len(online.requests) == (2 if problem else 0)  # No key means no online request at all.
 
 
-def test_without_keys_nothing_is_sent(online):
-    """No key means no online request at all."""
-    online.keys.clear()
-    assert transcribe.transcribe(SPEECH) == "offline text"
-    assert online.requests == []
+def test_one_download_at_a_time(online, monkeypatch):
+    """Ten commands during the download must not begin ten of them."""
+    begun, go_on = [], threading.Event()
+
+    def slow(language, progress=None):
+        """Take until the test is over, then fail like a lost connection."""
+        begun.append(language)
+        go_on.wait(3)
+        raise httpx.ConnectError("no internet")
+
+    monkeypatch.setattr(offline, "prepare", slow)
+    for _ in range(3):
+        with pytest.raises(CannotTranscribeError):
+            transcribe.transcribe(SPEECH, "hi", private=True)
+    go_on.set()
+    transcribe._download.join(3)
+    assert begun == ["hi"]
+    with pytest.raises(CannotTranscribeError):  # After a failure, the next command begins another one.
+        transcribe.transcribe(SPEECH, "hi", private=True)
+    transcribe._download.join(3)
+    assert begun == ["hi", "hi"]
 
 
 def test_noise_does_not_become_words(online):
@@ -93,7 +160,7 @@ def test_noise_does_not_become_words(online):
     online.groq = httpx.Response(
         200, json={"text": "Okay.", "segments": [{"text": " Okay.", "no_speech_prob": 0.9}]}
     )
-    assert transcribe.transcribe(SPEECH) == ""
+    assert transcribe.transcribe(SPEECH) == []
 
 
 def test_hindi_in_urdu_letters_is_asked_again(online):
@@ -105,49 +172,20 @@ def test_hindi_in_urdu_letters_is_asked_again(online):
         return httpx.Response(200, json={"text": "हाँ" if asked else "ہاں"})
 
     online.groq = groq
-    assert transcribe.transcribe(SPEECH) == "हाँ"
+    assert transcribe.transcribe(SPEECH) == ["हाँ"]
     assert len(online.requests) == 2
-
-
-@pytest.mark.parametrize(
-    ("scores", "expected"),
-    [
-        ({"en": 90, "hi": 70, "gu": 95}, "en"),  # Gujarati is only considered when it is not English.
-        ({"en": 60, "hi": 80, "gu": 45}, "hi"),
-        ({"en": 60, "hi": 80, "gu": 47}, "gu"),  # Two seconds of speech, so 34 points are forgiven.
-        ({"en": float("-inf"), "hi": 5, "gu": float("-inf")}, "hi"),
-        ({"en": float("-inf"), "hi": float("-inf"), "gu": 1}, "gu"),
-    ],
-)
-def test_offline_language_is_the_best_fit(monkeypatch, scores, expected):
-    """The model that fits the sound best decides the language, with a correction for Gujarati."""
-    monkeypatch.setattr(audio, "speech_part", lambda pcm: (0, 2 * audio.MIC_RATE))
-    monkeypatch.setattr(transcribe, "GUJARATI_LOWER", 17.0)
-    # Like the real one, this gives no text when nothing fits.
-    monkeypatch.setattr(
-        transcribe,
-        "_vosk",
-        lambda each, pcm: (scores[each], each if scores[each] > float("-inf") else ""),
-    )
-    speech = np.zeros(3 * audio.MIC_RATE, np.int16)  # One of the three seconds is silence.
-    assert transcribe._offline(speech, "auto") == expected
-
-
-def test_a_chosen_language_is_always_respected(monkeypatch):
-    """After choosing Gujarati in Settings, only the Gujarati model is used."""
-    monkeypatch.setattr(transcribe, "_vosk", lambda each, pcm: (0, each))
-    assert transcribe._offline(SPEECH, "gu") == "gu"
 
 
 def test_failure_everywhere_is_reported(online, monkeypatch):
     """If nothing works, the caller gets one clear kind of error, without any key in it."""
 
-    def broken(pcm, language):
+    def broken(pcm, language, lately):
         """Fail like a missing model."""
         raise OSError("model missing")
 
     online.groq = online.gemini = httpx.Response(401)
-    monkeypatch.setattr(transcribe, "_offline", broken)
+    monkeypatch.setattr(offline, "ready", lambda language: True)
+    monkeypatch.setattr(offline, "transcribe", broken)
     with pytest.raises(CannotTranscribeError, match="model missing") as problem:
         transcribe.transcribe(SPEECH)
     assert "secret" not in str(problem.value)

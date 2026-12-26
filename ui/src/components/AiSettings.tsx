@@ -66,8 +66,8 @@ export function AiSettings({ shown, problems, onEdit, onKey }: AiSettingsProps) 
         Credential Manager.
       </p>
       <p className="mt-2 text-sm text-quiet">
-        A Groq or Gemini key also helps RT understand speech better, because speech is then recognised online instead of
-        on this PC.
+        Your speech is turned into text on this PC. Only if that does not work, or while it is still being set up, RT
+        uses Groq or Gemini for it, if you saved a key.
       </p>
       <ol className="mt-4">
         {order.map((name, index) => (

@@ -8,7 +8,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, TypeAdapter
 
-from rt.config import ProviderName, Settings, WakeWord
+from rt.config import ProviderName, Settings, VoiceName, WakeWord
 from rt.notebook import Note, Reminder
 
 # What RT is doing right now. The window shows a different shape for each one.
@@ -52,7 +52,7 @@ class Approval(BaseModel):
     id: str
     tool: str
     args: dict[str, Any]
-    reason: Literal["risky", "after_untrusted_text"]
+    reason: Literal["risky", "after_untrusted_text", "overheard"]
     expires_in: float  # Seconds until silence counts as "no".
 
 
@@ -62,6 +62,24 @@ class ApprovalClosed(BaseModel):
     type: Literal["approval_closed"] = "approval_closed"
     id: str
     approved: bool
+
+
+class Choice(BaseModel):
+    """RT needs to know how to go on, such as which account to use. This is never a permission."""
+
+    type: Literal["choice"] = "choice"
+    id: str
+    question: str
+    choices: list[str]  # Empty if the user should answer in their own words.
+    outside_text: bool  # True if RT has read a page, file or screen, which could make it ask for a secret.
+    expires_in: float  # Seconds until RT gives up waiting.
+
+
+class ChoiceClosed(BaseModel):
+    """The user answered or RT stopped waiting, so the window can remove the question."""
+
+    type: Literal["choice_closed"] = "choice_closed"
+    id: str
 
 
 class Level(BaseModel):
@@ -132,8 +150,18 @@ class PcShown(BaseModel):
     charging: bool
 
 
+class Talking(BaseModel):
+    """Whether an open conversation is on. The microphone then stays open, and every sentence is a request."""
+
+    type: Literal["talking"] = "talking"
+    on: bool
+
+
 Event = (
     StateChanged
+    | Talking
+    | Choice
+    | ChoiceClosed
     | Message
     | Action
     | Approval
@@ -176,6 +204,28 @@ class Listen(_FromWindow):
     """The user pressed the microphone button."""
 
     type: Literal["listen"]
+
+
+class Talk(_FromWindow):
+    """The user began or ended an open conversation with a click, instead of "RT on" and "RT off"."""
+
+    type: Literal["talk"]
+    on: bool
+
+
+class Choose(_FromWindow):
+    """The user clicked one of the choices. Typed words arrive as SendText."""
+
+    type: Literal["choose"]
+    id: str
+    text: str = Field(min_length=1, max_length=4000)
+
+
+class TryVoice(_FromWindow):
+    """The user wants to hear one of the voices in Settings."""
+
+    type: Literal["try_voice"]
+    voice: VoiceName
 
 
 class Stop(_FromWindow):
@@ -272,6 +322,9 @@ ClientMessage = (
     SendText
     | Answer
     | Listen
+    | Talk
+    | Choose
+    | TryVoice
     | Stop
     | ResizeWindow
     | UsePc

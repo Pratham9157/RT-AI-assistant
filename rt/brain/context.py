@@ -13,8 +13,8 @@ import math
 from datetime import datetime
 
 from rt.config import ProviderName, Routine
+from rt.language import language_of, plain
 from rt.notebook import Notebook
-from rt.safety import _plain
 
 MAX_RANG = 5  # Older reminders that nobody put away are not what the user is talking about.
 
@@ -29,10 +29,34 @@ MAX_RANG = 5  # Older reminders that nobody put away are not what the user is ta
 ROOM: dict[ProviderName, int] = {"ollama": 2_500, "groq": 5_000}
 
 
+# Small models often answered a Gujarati question in Hindi, and "open notepad" too, because RT's instructions
+# hold Hindi examples. Hindi and Gujarati can also be typed in English letters, so there the AI has to look.
+ANSWER_IN = {
+    "en": (
+        "(RT adds: look only at these words to choose the language of everything you write. English words: "
+        "write English. Hindi words in English letters: write Hindi in Devanagari. Gujarati words in English "
+        "letters: write Gujarati in Gujarati script.)"
+    ),
+    "hi": "(RT adds: the user speaks Hindi. Answer in Hindi.)",
+    "gu": "(RT adds: the user speaks Gujarati. Answer in Gujarati, not in Hindi.)",
+}
+OVERHEARD = (
+    "(RT adds: the microphone is open for a longer talk, so it also hears a TV, or people who talk to each "
+    "other. If these words are clearly not for you, request only not_for_me.)"
+)
+
+
 def with_context(
-    text: str, name: ProviderName, notebook: Notebook, routines: list[Routine], now: datetime
+    text: str,
+    name: ProviderName,
+    notebook: Notebook,
+    routines: list[Routine],
+    now: datetime,
+    overheard: bool = False,
 ) -> str:
-    """Return the user's message with everything that this AI should know in front of it.
+    """Return the user's message with everything that this AI should know around it.
+
+    overheard: it was said in an open conversation, so it may not have been meant for RT.
 
     Every note and routine is one line of JSON. Its text stays inside quotes, so it cannot look like a
     heading or like something the user says now.
@@ -72,10 +96,14 @@ def with_context(
     # Small models do not notice by themselves that a short message is the name of a routine. The window's
     # "run" button also sends just the name. A name made only of signs, such as an emoji, is compared as
     # it is, because without its signs nothing would be left.
-    said = _plain(text) or text.strip()
+    said = plain(text) or text.strip()
     for routine in routines:
-        if said == (_plain(routine.name) or routine.name):
+        if said == (plain(routine.name) or routine.name):
             steps = json.dumps(routine.steps, ensure_ascii=False)
             lines.append(f"(RT adds: this is the name of a routine. Do all of its steps now: {steps})")
             break
+    else:
+        if overheard:
+            lines.append(OVERHEARD)
+    lines.append(ANSWER_IN[language_of(text)])
     return "\n".join(lines)

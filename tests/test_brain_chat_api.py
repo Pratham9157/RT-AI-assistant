@@ -128,7 +128,7 @@ def test_each_failure_moves_to_the_next_ai(case):
             ais = {"gemini": ChatAPI("gemini", broken), "groq": ChatAPI("groq", working)}
             settings = Settings(provider_order=["gemini", "groq"])
             notebook = Notebook(Path("never-written.json"))
-            return await Brain(SafetyGate(emit), emit, settings, notebook, ais).handle("hi")
+            return await Brain(SafetyGate(emit), emit, settings, notebook, None, ais).handle("hi")
 
     assert asyncio.run(go()) == "Hello."
     sent = " ".join(event.model_dump_json() for event in events)

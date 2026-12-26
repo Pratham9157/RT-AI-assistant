@@ -11,6 +11,8 @@ Do not edit files outside that. If you need a change elsewhere, ask for it in yo
 **What matters most in your area**
 - No audio leaves the PC before RT wakes.
 - Wake word is two-stage: Vosk triggers, Whisper confirms. See docs/decisions/003.
+- Speech becomes text on this PC. See docs/decisions/005.
+- Measure with recordings of real people. Computer-generated voices hid serious problems twice.
 - The online voice service drops bursts: at most 3 requests at once, with retries and an offline backup.
 - RT must not wake itself with its own voice, and the user can interrupt it.
 

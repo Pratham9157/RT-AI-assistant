@@ -69,6 +69,8 @@ test('the question about a note says that the yes lasts', () => {
   expect(document.querySelector('#ask-reason')!.textContent).toContain('with every request from now on')
   ask({ id: 'q2' })
   expect(document.querySelector('#ask-reason')!.textContent).not.toContain('from now on')
+  ask({ id: 'q3', tool: 'remember', args: { text: 'x' }, reason: 'overheard' })
+  expect(document.querySelector('#ask-reason')!.textContent).toContain('check that this came from you')
 })
 
 test('the exact action and arguments are shown as text, with hidden characters marked', () => {

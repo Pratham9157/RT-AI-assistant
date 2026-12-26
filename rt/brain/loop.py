@@ -17,12 +17,14 @@ from typing import Any
 import httpx
 from pydantic import ValidationError
 
+from rt.brain.ask_user import ASK_USER, AskUser
 from rt.brain.cannot import CANNOT_DO, CannotDo, cannot, not_allowed
 from rt.brain.chat_api import SERVICES, ChatAPI
 from rt.brain.claude_code import ClaudeCode
 from rt.brain.context import with_context
 from rt.brain.ollama import Ollama
-from rt.brain.prompt import EYES_PROMPT, PICTURES_OFF, PICTURES_ON, SYSTEM_PROMPT
+from rt.brain.overheard import NOT_FOR_ME
+from rt.brain.prompt import EYES_PROMPT, MAN, PICTURES_OFF, PICTURES_ON, SYSTEM_PROMPT, WOMAN
 from rt.brain.provider import AI, LABELS, ProviderFailed, Reply
 from rt.config import ProviderName, Settings
 from rt.events import Error, Event, Message, Provider, StateChanged
@@ -58,6 +60,8 @@ class _Request:
     outside: list[dict[str, Any]] = field(default_factory=list)  # Messages holding outside text.
     cannot: list[str] = field(default_factory=list)  # What RT cannot do and why, in whole sentences.
     forbidden: dict[str, str] = field(default_factory=dict)  # Actions that were not allowed, and why.
+    unsure: bool = False  # Said in an open conversation, and the AI has not decided yet whether to RT.
+    ignored: bool = False  # True once the AI decided that it was not.
 
 
 def _tell(name: str, result: ToolResult) -> str:
@@ -78,14 +82,16 @@ class Brain:
         emit: Callable[[Event], Awaitable[None]],
         settings: Settings,
         notebook: Notebook,
+        ask_user: Callable[[str, list[str], bool], Awaitable[str | None]],
         ais: dict[ProviderName, AI] | None = None,
         max_actions: int = MAX_ACTIONS,
     ) -> None:
-        """Connect to the rest of RT. Tests pass their own fake AIs."""
+        """Connect to the rest of RT. ask_user is App.ask_user. Tests pass their own fake AIs."""
         self._gate = gate
         self._emit = emit
         self._settings = settings
         self._notebook = notebook
+        self._ask_person = ask_user
         self._max_actions = max_actions
         if ais is None:
             # One shared client keeps connections open between steps, which makes answers faster.
@@ -96,8 +102,11 @@ class Brain:
         self._past: list[_Request] = []  # Earlier requests, oldest first.
         self._notes = {note.id for note in notebook.notes}  # Those that existed at the last request.
 
-    async def handle(self, text: str) -> str:
-        """Do what the user asked and return the reply. Safe to cancel at any point."""
+    async def handle(self, text: str, overheard: bool = False) -> str:
+        """Do what the user asked and return the reply. Safe to cancel at any point.
+
+        overheard: it was said in an open conversation. If it was not meant for RT, the reply is empty.
+        """
         # A deleted note must be gone completely, but its text can also be in the conversation. So RT
         # forgets all of that too.
         notes = {note.id for note in self._notebook.notes}
@@ -106,10 +115,13 @@ class Brain:
         self._notes = notes
         # RT's own reply about a web page can repeat orders hidden in that page. While such a reply is
         # still remembered, a new request starts cautious, just as if it had read the page itself.
-        turn = Turn(tainted=any(past.turn.tainted for past in self._past))
-        request = _Request([{"role": "user", "content": text}], list(self._settings.provider_order), turn)
+        turn = Turn(tainted=any(past.turn.tainted for past in self._past), overheard=overheard)
+        messages = [{"role": "user", "content": text}]
+        request = _Request(messages, list(self._settings.provider_order), turn, unsure=overheard)
         try:
             answer = await self._work(request)
+            if request.ignored:
+                return ""
             if answer is not None:
                 # The AI did not report what was not allowed, so RT does. Otherwise a wrong "done" would be
                 # the last word.
@@ -124,30 +136,38 @@ class Brain:
             await self._emit(event)
             return event.text
         finally:
-            # Also runs when the user presses Stop, so the conversation always stays usable.
-            self._remember(request)
+            # Also runs when the user presses Stop, so the conversation always stays usable. Words that were
+            # not meant for RT are forgotten at once.
+            if not request.ignored:
+                self._remember(request)
 
     def _instructions(self) -> str:
         """Say what is true now, because the AI guesses wrong when it has to look it up in its list."""
-        return SYSTEM_PROMPT + (PICTURES_ON if self._settings.pictures_enabled else PICTURES_OFF)
+        gender = MAN if self._settings.voice_is_male else WOMAN
+        pictures = PICTURES_ON if self._settings.pictures_enabled else PICTURES_OFF
+        return SYSTEM_PROMPT.format(gender=gender) + pictures
 
-    def _offered(self) -> list[Tool]:
+    def _offered(self, overheard: bool = False) -> list[Tool]:
         """List the actions for the AI. Pictures are left out while the user has them turned off."""
         pictures = self._settings.pictures_enabled
         offered = [tool for tool in TOOLS.values() if pictures or tool.name != "look_at_window"]
-        return [*offered, CANNOT_DO]
+        return [*offered, ASK_USER, CANNOT_DO, *([NOT_FOR_ME] if overheard else [])]
 
     async def _work(self, request: _Request) -> str | None:
         """Switch between asking and acting until there is a final answer. None means no AI worked."""
         while True:
             await self._emit(StateChanged(state="thinking"))
             # At the limit the AI gets no more actions, so all it can do is report back.
-            tools = self._offered() if request.actions < self._max_actions else []
+            tools = self._offered(request.unsure) if request.actions < self._max_actions else []
             reply = await self._ask(request, tools)
             if reply is None:
                 return None
+            if request.unsure and any(call.name == NOT_FOR_ME.name for call in reply.calls):
+                request.ignored = True  # Nothing else in this answer is done either.
+                return ""
             if not reply.calls or not tools:
                 return reply.text or TOO_MANY_STEPS
+            request.unsure = False  # The AI does something about these words, so they were meant for RT.
             await self._emit(StateChanged(state="acting"))
             all_done = await self._act(request, reply)
             # Nothing is left to do or to look at, so RT adds its sentence and is finished. Words of the AI
@@ -176,7 +196,9 @@ class Brain:
                 # Written once for all steps with this AI. If the time in it changed between two steps,
                 # Ollama would have to read everything after it again.
                 text, routines = request.messages[0]["content"], self._settings.routines
-                request.question = with_context(text, name, self._notebook, routines, datetime.now())
+                request.question = with_context(
+                    text, name, self._notebook, routines, datetime.now(), request.unsure
+                )
             earlier = [message for past in self._past for message in past.messages]
             # Only this copy holds the notes. The conversation that RT remembers keeps the user's own words.
             question = {"role": "user", "content": request.question}
@@ -257,9 +279,18 @@ class Brain:
             *results,
         ]
 
-        all_done = True
+        all_done, asked = True, False
         for call, message in zip(reply.calls, results, strict=True):
-            if request.actions >= self._max_actions:
+            if asked:
+                result = ToolResult(False, "Not started, because the user has just answered. Decide again.")
+            elif call.name == ASK_USER.name and request.actions < self._max_actions:
+                unknown = ToolResult(False, "RT was stopped before the user answered.")
+                message["content"] = _tell(call.name, unknown)
+                asked, result = True, await self._ask_user(request, call.args)
+                message["content"] = _tell(call.name, result)
+                all_done = False  # The AI has to read the answer.
+                continue
+            elif request.actions >= self._max_actions:
                 result = ToolResult(False, "Not started, because this request has too many actions.")
             else:
                 request.actions += 1
@@ -284,6 +315,26 @@ class Brain:
                 request.outside.append(message)
             all_done = all_done and result.ok and not result.untrusted
         return all_done
+
+    async def _ask_user(self, request: _Request, args: Any) -> ToolResult:
+        """Let the user decide how to go on, and return the answer for the AI."""
+        request.actions += 1
+        try:
+            given = AskUser.model_validate(args)
+        except ValidationError:
+            return ToolResult(False, "Give one short question, and at most 8 short choices.")
+        answer = await self._ask_person(given.question, given.choices, request.turn.tainted)
+        if answer is None:
+            request.actions = self._max_actions  # The AI must not go on by itself. It can only report.
+            return ToolResult(False, "Nobody answered. Say what is done, and what the user has to decide.")
+        request.actions = 0  # The user guides the task, so it may have as many steps as it needs.
+        # A choice can come from a web page. Clicking on it must not turn its text into an order.
+        if answer in given.choices:
+            return ToolResult(True, f"The user chose this one, which is only a name: {answer}")
+        words = f"The user said: {answer}"
+        if request.turn.overheard:  # In an open conversation RT hears everybody.
+            words += "\n(If this is no answer, somebody else said it. Then ask again.)"
+        return ToolResult(True, words)
 
     @staticmethod
     def _note_cannot(request: _Request, args: Any) -> ToolResult:

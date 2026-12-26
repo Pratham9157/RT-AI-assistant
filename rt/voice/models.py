@@ -1,11 +1,15 @@
-"""Downloads and loads the offline speech models.
+"""Downloads the offline speech models, and loads the ones for the wake word.
 
-Why they are not in the project: they take about 340 MB to download. Each is fetched once, the
-first time it is needed, and kept outside the project folder.
+Why they are not in the project: they take about 1 GB to download. Each is fetched once, the first
+time it is needed, and kept outside the project folder.
 
-Sources, checked 2026-12-25:
-- https://alphacephei.com/vosk/models (Vosk models, Apache 2.0)
-- https://huggingface.co/Systran/faster-whisper-base (Whisper "base", MIT)
+Sources, checked 2026-12-26:
+- https://alphacephei.com/vosk/models (Vosk model for the wake word, Apache 2.0)
+- https://huggingface.co/Systran/faster-whisper-base (Whisper "base" for the wake word, MIT)
+- https://huggingface.co/yashwork-byte/indic-conformer-600m-int8-onnx (Hindi and Gujarati, MIT). It is a
+  smaller copy of https://huggingface.co/ai4bharat/indic-conformer-600m-multilingual by AI4Bharat.
+- https://huggingface.co/parismitaglobalsolutions/indicconformer-sherpa-onnx (English, CC BY 4.0). It is
+  a smaller copy of "stt_en_fastconformer_hybrid_large_pc" by NVIDIA.
 """
 
 import ctypes
@@ -32,6 +36,14 @@ _VOSK = "https://alphacephei.com/vosk/models/"
 _WHISPER = (
     "https://huggingface.co/Systran/faster-whisper-base/resolve/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66/"
 )
+_INDIAN = (
+    "https://huggingface.co/yashwork-byte/indic-conformer-600m-int8-onnx/resolve/"
+    "9c590ef62f537c30de47df62e525539938549f13/assets/"
+)
+_ENGLISH = (
+    "https://huggingface.co/parismitaglobalsolutions/indicconformer-sherpa-onnx/resolve/"
+    "9721eb71eea141fae0982cfcdb9dd2e3d4953c4a/en/"
+)
 
 # For each model: the files to download, with their size and SHA-256 fingerprint. A file that does
 # not match is refused. The Vosk page publishes no fingerprints, so these were calculated from the
@@ -42,20 +54,6 @@ MODELS: dict[str, list[tuple[str, int, str]]] = {
             _VOSK + "vosk-model-small-en-in-0.4.zip",
             37_573_330,
             "20663dcac4d5cb783a579c54d98339344a688e4ec6e1b4a4b059fd1235454cc7",
-        )
-    ],
-    "vosk-hi": [
-        (
-            _VOSK + "vosk-model-small-hi-0.22.zip",
-            44_458_845,
-            "7c50a10866889f0ac21d912c20537a055a597ed09fc1d3e5bcd798f9f0017e48",
-        )
-    ],
-    "vosk-gu": [
-        (
-            _VOSK + "vosk-model-small-gu-0.42.zip",
-            108_054_987,
-            "e87b7055e52b38a493a8308cf815b6fc05b9a89ef8aee18b4cbc2867cfc5f42a",
         )
     ],
     "whisper-base": [
@@ -80,9 +78,48 @@ MODELS: dict[str, list[tuple[str, int, str]]] = {
             "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913",
         ),
     ],
+    "ears-in": [
+        (
+            _INDIAN + "encoder.onnx",
+            652_623_111,
+            "2c6804fa6bc7c8b7326f0aefa78fd26699412032d882a898542f95a51b52dfa0",
+        ),
+        (
+            _INDIAN + "ctc_decoder.onnx",
+            23_095_918,
+            "9b79abea81daf271e77fcc0e24c9fb76f79e50323d771e1bb6049c972c18f6ea",
+        ),
+        (
+            _INDIAN + "vocab.json",
+            96_743,
+            "eda380b3ba4507cb0850b6d0666298babe07eaf3f299b2d08f91db4b491a59bf",
+        ),
+    ],
+    "ears-en": [
+        (
+            _ENGLISH + "model.int8.onnx",
+            174_610_057,
+            "28b9261a53028a7c99ff0799f44fb53f19c78b68cc4cf40637ac9c16cb1fbc6f",
+        ),
+        (
+            _ENGLISH + "tokens.txt",
+            11_433,
+            "89c165b98df7af718ec0e872177279bfad4ade51331f1be92753c9583a1ef30d",
+        ),
+    ],
+}
+# What RT needs each one for, in words for the user.
+NEEDED_TO = {
+    "vosk-en": "listen for its wake word",
+    "whisper-base": "be sure about its wake word",
+    "ears-in": "understand Hindi and Gujarati",
+    "ears-en": "understand English",
 }
 
-MAX_UNPACKED = 1_000_000_000  # Bytes. The largest real model unpacks to 350 MB.
+# Version 0.3 used these for Hindi and Gujarati. They heard real people badly, so they only fill the disk.
+OLD_MODELS = ("vosk-hi", "vosk-gu")
+
+MAX_UNPACKED = 1_000_000_000  # Bytes. The real one unpacks to 57 MB.
 
 # One lock for each model, so two threads never fetch the same one twice. They are separate so that
 # a slow download of one model cannot hold up another that is ready.
@@ -109,7 +146,7 @@ def ensure(name: str, progress: Progress | None = None) -> Path:
 
                 def got(arrived: int, before: int = done) -> None:
                     """Report the progress of the whole model, not only of this file."""
-                    if progress:
+                    if progress and before + arrived < total:  # It is complete only after the checks below.
                         progress(name, (before + arrived) / total)
 
                 _download(url, file, size, sha256, got)
@@ -121,6 +158,8 @@ def ensure(name: str, progress: Progress | None = None) -> Path:
             _rename(ready, folder)
         finally:
             shutil.rmtree(work, ignore_errors=True)
+        if progress:
+            progress(name, 1.0)
         return folder
 
 
@@ -184,11 +223,16 @@ def _plain_path(folder: Path) -> str:
     return short.value
 
 
-def vosk_model(language: str, progress: Progress | None = None) -> Any:
-    """Return the Vosk model for "en", "hi" or "gu", loading it only once."""
-    name = f"vosk-{language}"
-    with _LOCKS[name]:
-        return _load_vosk(_plain_path(ensure(name, progress)))
+def remove_old() -> None:
+    """Delete models that RT no longer uses. Vosk may still hold one open, and then it goes next time."""
+    for name in OLD_MODELS:
+        shutil.rmtree(MODELS_FOLDER / name, ignore_errors=True)
+
+
+def vosk_model(progress: Progress | None = None) -> Any:
+    """Return the Vosk model that listens for the wake word, loading it only once."""
+    with _LOCKS["vosk-en"]:
+        return _load_vosk(_plain_path(ensure("vosk-en", progress)))
 
 
 @functools.cache

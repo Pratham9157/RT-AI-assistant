@@ -59,8 +59,8 @@ window only displays events and sends input, so RT still works while minimised. 
 | Core | Python 3.12+ with FastAPI | Best library support for Windows control and speech. The same library versions work on 3.12, 3.13 and 3.14. One no longer supports 3.11 |
 | Window | React, TypeScript, Vite, Tailwind, Motion, shown with pywebview | Uses the WebView2 engine in Windows, so no Electron or Rust |
 | Brain | One adapter for OpenAI-style APIs, one for Ollama, one for Claude Code | Gemini, Groq and Grok share an API style. So does Ollama, but only its own API lets RT ask for enough room for the conversation |
-| Voice out | Microsoft neural voices through `edge-tts` | Tested here: male and female voices in all three languages |
-| Voice in | Groq Whisper or Gemini with a free key, small Vosk models as offline backup | Online services should be more accurate (not measured yet). Vosk scored 0.92 for Hindi and 0.84 for Gujarati, see section 5 |
+| Voice out | Microsoft neural voices through `edge-tts` | Four of them are made for conversations and speak all three languages. Two more are from India |
+| Voice in | IndicConformer for Hindi and Gujarati and FastConformer for English, on this PC. Groq or Gemini only while these are missing | Measured with real people, see [decision 005](decisions/005-ears-for-indian-languages.md) |
 | Wake word | Vosk listens all the time, Whisper confirms | See section 5 |
 | PC control | Windows UI Automation. A picture of a window is only for looking, see section 10 | Reading real buttons is more reliable than guessing pixels |
 
@@ -109,10 +109,16 @@ explicitly settle personal use of this kind, so check the current terms at
 3. **Yes and no are matched against a fixed word list** in three languages. The AI
    never decides whether the user agreed. A spoken yes must be a full phrase, such as
    "yes, do it" or "હા, કરી દો". A single "yes" or "okay" is not enough, but any "no" is.
-   - A yes by voice counts only if the request was also spoken, RT has asked the question
-     aloud, and one short sentence describes the action fully: deleting a file, organising
-     a folder, closing an app, or shutting down. Everything else needs a click.
-   - Typed text never answers a question, and RT ignores voices while the PC is locked.
+   - Every question can be answered by voice, if the request was also spoken or an open conversation is on, and
+     if spoken replies are turned on in Settings.
+     A yes counts only after RT has said the whole question aloud. If the question was cut off, RT asks it again.
+   - `rt/questions.py` writes what RT says, and not the AI. It names what matters: the file with its
+     folders, the real website, or the beginning of the command. If that is not everything, RT adds that the
+     details are on the screen. If RT has read a web page, file or window before, it says that too, because
+     that text could have tried to trick it.
+   - RT writes one sound in up to three languages. A "no" counts in any of them. A "yes" does not count if one of
+     them has a question mark, or if the likeliest one is a longer sentence.
+   - Typed text never answers a question. While the PC is locked, RT ignores voices and asks nothing aloud.
 4. **Outside text is not trusted.** After RT reads a web page, file or screen, actions
    that change something or use the internet ask first, for the rest of that request and
    the next two. RT then forgets that text. This stops a web page from giving RT orders.
@@ -122,9 +128,11 @@ explicitly settle personal use of this kind, so check the current terms at
    at each start, so a website open in a browser cannot control the PC through RT.
 7. **API keys live in Windows Credential Manager**, never in the project folder.
    They can be saved from the window but are never sent back to it.
-8. **The microphone stays local until RT wakes.** Only speech after waking may go to
-   an online service. While RT listens, the window comes forward and says so, whatever
-   else RT is doing. RT cannot be told to hide or resize its own window.
+8. **The microphone stays local until RT wakes.** Speech is turned into text on this PC. Only speech after
+   waking may go to an online service, and only while the models for that are missing or broken. When RT begins to
+   listen, the window comes forward and says so, whatever else RT is doing. In an open conversation it says so
+   too, but does not jump in front of the user's work with every sentence. RT cannot be told to hide or
+   resize its own window.
 9. **The AI cannot change RT itself.** It has no action for settings, keys, wake words or routines,
    and it can never read, click or type in RT's own window. Otherwise it could press
    "yes" on its own questions.
@@ -150,19 +158,27 @@ explicitly settle personal use of this kind, so check the current terms at
 | Requests, results, and pages, files and windows RT read | The AI in use. If it fails, the next one with a key | Save no keys, and use only Ollama |
 | Your notes and routines, and the newest reminders that rang until you put them away, with every request | The same | The same, or delete them in the window |
 | A picture of a window, after you said yes to it | The first AI in your order that can see. If it fails, the next one | Leave "Let RT see windows" off, as it is at first |
-| Speech after waking | Groq or Gemini, if a key is saved | Save no key. RT then recognises speech on this PC |
+| Speech after waking, only while the speech models are being downloaded or do not work. Never the sound of the wake word, nor an open conversation, except for what follows the wake word there | Groq or Gemini, if a key is saved | Save no key |
+| The text of what RT understood in an open conversation, also if somebody else said it | The AI in use, as a request | Say "RT off" when you talk to others |
 | The text of spoken replies and reminders | Microsoft's online voices | Turn off spoken replies |
 | Searches, and requests for pages and videos, also with the Browser and YouTube buttons of the dock | Google, YouTube and the website you ask about | Do not ask RT to use the web, and do not press those two |
 | Requests for the speech models, once | alphacephei.com and huggingface.co | Start RT with `--text-only` |
 
-Google may use what is sent on Gemini's free tier to improve its products. A key saved only
-for speech also makes that AI available for answers. Ollama can offer models that run on its
+Google may use what is sent on Gemini's free tier to improve its products. Ollama can offer models that run on its
 own servers, and RT skips those.
 
 ### Accepted limits
 
-- Another person in the room can answer a question that RT asked aloud. RT does not
-  recognise voices.
+- Another person in the room, or a video, can answer a question that RT asked aloud, if they say one of the full
+  phrases. RT does not recognise voices. Since version 0.4 this is true for every action, because the
+  owner wants to allow everything by voice.
+- In an open conversation, everybody in the room can give RT requests, and so can a video that the PC plays. The AI
+  is told to ignore what is not meant for it, and can be wrong.
+- An open conversation has no time limit, because the owner wants to end it themselves. If RT's window is minimised,
+  only the microphone sign of Windows in the taskbar shows it. It also goes on after the PC was locked and
+  unlocked. In between, RT uses nothing of what it hears.
+- If RT's answer to a spoken request ends with a question, RT listens for some seconds without the wake word. What a TV
+  says then can become a request.
 - `open_website` may open addresses in the home network, such as a router's page. RT only
   shows the page and does not type into it.
 - When an app is not found, RT gives the AI the names of similar installed apps. A program
@@ -197,8 +213,8 @@ own servers, and RT skips those.
 
 ## 5. Known risks, with test results
 
-Most audio tests used computer-generated voices. Recorded wake words were tested with public
-recordings of real people. The owner's own voice, microphone and room still need testing.
+Speech to text and recorded wake words were tested with public recordings of real people, and typed wake words with
+computer-generated voices. The owner's own voice, microphone and room still need testing.
 
 | Risk | What we found | What we do |
 |---|---|---|
@@ -206,8 +222,10 @@ recordings of real people. The owner's own voice, microphone and room still need
 | A recorded wake word can be short, and nobody says a word twice in the same way | With real people and one-syllable words, the first rules accepted only 38 of 508 sets of three recordings. The new rules accept about 72% after three, and heard 100 of 110 calls. In 1.4 hours of people reading aloud, RT woke once by mistake | Compare the shape of the sound, then Whisper's view of it. Ask for a fourth or fifth recording instead of giving up |
 | The free voice service refuses bursts | 22 requests at once failed; 3 at a time worked | Limit, retry, then use an offline Windows voice |
 | Offline backup voices | Only English is installed on the test PC | Show the reply as text when no matching voice exists |
-| Offline, the language is a guess | With automatic language, 60 of 72 Hindi and Gujarati recordings got the right one, and 12 of 16 English ones | Choose one language in Settings, or save a free Groq or Gemini key |
-| Offline speech to text is weaker | Average similarity to the spoken sentence, over 8 clips each: Hindi 0.92 at 0.6 s per clip, Gujarati 0.84 at 1.9 s. "ક્રોમ" (Chrome) was heard as "ગ્રુપ" (group) | Use it as a backup, show what was heard, and keep asking before risky actions |
+| With automatic language, RT must find out which of the three it was | With real people, a first command got the right one in 88% (Hindi), 93% (Gujarati) and 100% (English) of the cases, 94 to 100% if the one before was in the same language, and 84 to 93% after a change | Prefer the last language a little, look at all three versions for very short answers, or choose one language in Settings |
+| Speech to text makes mistakes | 88 to 96% of real people's commands are almost right, if the language is known. The small models before had 14 to 67% | Show what was heard, and keep asking before risky actions |
+| A short "RT off" can be missed, and then the conversation goes on | With four computer-generated voices, 38 of 40 such calls worked at a normal loudness, and 12 of 20 when very quiet. None of 60 other short sentences by real people ended it | The window has a button "End". A wake word recorded in the user's own voice is heard better |
+| Someone else's words can become a request in an open conversation | Tried with a real AI: it ignored talk from a TV and between people in all final tries | Show that RT hears everything, and ask before risky actions |
 | Small models on the PC are weak at the things version 2 adds | llama3.2:3b opened apps and set the volume correctly, but often chose the wrong action for routines, notes and repeating reminders. Larger ones were not tested | Say so in the README, and show every action in the window |
 | An AI can claim that it cannot look at a picture | With one Gujarati question, Claude Code did not even try in 2 of 2 cases. After a clearer instruction it looked in 10 of 11 | Ask again. The window shows whether RT really looked |
 | Free AI limits change often | Published Gemini limits disagree widely | Fallback order, and a clear message in the window |
@@ -309,6 +327,10 @@ at the right moment, and sees windows it cannot read. Everything in sections 1 t
 | 14 | Let RT open with Windows | Test with a temporary folder |
 | 15 | Hear plainly that RT cannot do something, and why, in their own language | Tests with a pretend AI, and tasks that are impossible for RT with a real one |
 | 16 | See and change the volume and the brightness in the window, and open common things without an AI | Tests with a pretend PC, and a real browser |
+| 17 | Be understood in all three languages, and get an answer in the same one, with everyday words | Recordings of real people, and a real AI |
+| 18 | Say "RT on" (or any other wake word), talk without the wake word, and end it with "RT off" | The whole chain with the real models and a pretend microphone |
+| 19 | Allow or refuse every action by voice | Tests with pretend actions |
+| 20 | Be asked when there are several accounts or ways, and guide RT step by step | Tests with a pretend AI, and a real one with a pretend PC |
 
 **Still to be tried by hand, by the owner:** the sound and the voice of a reminder on the real PC (11), saying
 the name of a routine aloud (12), pictures of a game, and pictures with Gemini, Groq, Grok or Ollama (13),
@@ -336,8 +358,8 @@ and a real start of Windows (14).
 These continue the list in section 4.
 
 13. **RT keeps only what the user asks it to keep.** Notes help the AI to answer, but never give
-    permission: the safety gate does not know them. After outside text, keeping a note asks first. The
-    question shows the whole note, and says that the AI gets it with every request from then on. Text
+    permission: the safety gate does not know them. After outside text, and in an open conversation, where RT
+    also hears a TV, keeping a note asks first. The question shows the whole note, and says that the AI gets it with every request from then on. Text
     with hidden characters is refused in notes, reminders and routines. When a note is deleted, RT also
     forgets the present conversation, because the text could still be in it.
 14. **A reminder only speaks.** It never starts an action, because nobody may be watching. While the
@@ -364,7 +386,24 @@ These continue the list in section 4.
     - The window comes forward by itself when a reminder rings or RT hears its name. For half a second after that,
       and after a question closes, clicks on these controls do not count. They may have been meant for something else.
     - The volume dial only turns. No single click makes the PC loud.
-    - Stop also stops what was started by hand and still waits.
+    - Stop also stops what was started by hand and still waits, and a shutdown that is counting down. The word
+      "stop" does the same.
+19. **An open conversation is always visible and easy to end.** From "RT on" to "RT off" every sentence is a request.
+    A bar in the window shows it, with a button that ends it.
+    - Four things can cover the bar: a permission, Settings, the Notebook, and in a very low window a question about how to
+      go on. The first three then say "Listening" themselves, and the last one leaves the coloured button in the
+      text box.
+    - It cannot begin before the speech models are there. RT would not understand "RT off" without them.
+    - RT does not listen to itself: while it speaks, only the wake word counts.
+    - Requests wait for each other: one is worked on, and at most three wait. "Stop" ends all of them at once,
+      without an AI. During a question it does the same, and does not only mean no.
+    - After a start, RT is never in an open conversation. Without a microphone it ends by itself.
+    - "Off" ends it only after the wake word. Alone it can be an answer. RT always says that it has heard it.
+20. **A question about how to go on is no permission.** The AI can ask which account, file or way the user means. Its
+    question looks different from a permission and has no "Yes". The answer goes to the AI as text. Risky
+    actions ask separately afterwards. The names in the choices can come from a web page, so RT tells the AI that
+    a chosen name is only a name. A page could also make the AI ask for a password. So if RT has read outside text, the
+    question carries the warning never to tell RT a password or a PIN.
 
 ### Build order
 

@@ -2,6 +2,7 @@
 
 import contextlib
 from pathlib import Path
+from typing import get_args
 
 import keyring
 import pytest
@@ -9,8 +10,10 @@ from pydantic import ValidationError
 
 from rt.config import (
     KEYRING_SERVICE,
+    MALE_VOICES,
     Routine,
     Settings,
+    VoiceName,
     get_key,
     load_settings,
     replace_file,
@@ -33,6 +36,16 @@ def test_defaults_for_a_new_user(tmp_path):
     new = load_settings(tmp_path / "none.json")
     assert not (new.claude_code_enabled or new.wake_word_enabled)
     assert not (new.pictures_enabled or new.start_with_windows)
+
+
+@pytest.mark.parametrize(("old", "new"), [("female", "ava"), ("male", "andrew"), ("madhur", "madhur")])
+def test_a_voice_from_an_older_version_still_counts(tmp_path, old, new):
+    """Version 0.3 only knew "female" and "male". Such a file must not lose all other settings."""
+    path = tmp_path / "settings.json"
+    path.write_text(f'{{"voice": "{old}", "language": "gu"}}', encoding="utf-8")
+    settings = load_settings(path)
+    assert settings.voice == new and settings.language == "gu"
+    assert settings.voice_is_male == (new != "ava") and set(MALE_VOICES) < set(get_args(VoiceName))
 
 
 def test_damaged_file_is_kept_and_defaults_used(tmp_path):

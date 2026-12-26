@@ -25,7 +25,8 @@ const labelOf = (look: Look, state: WindowState) => (state.connection === 'conne
 
 /** One short line that adds what the label alone does not say. */
 export function detailOf(look: Look, state: WindowState): string {
-  if (look === 'listening') return 'The microphone is on.'
+  if (state.choice) return 'Choose, or tell RT how to go on.'
+  if (look === 'listening') return state.talking ? 'Just talk. RT hears everything now.' : 'The microphone is on.'
   if (look === 'offline') return state.connection === 'connecting' ? '' : 'RT cannot hear you or act.'
   const running = state.actions.findLast((action) => action.status === 'running')
   return look === 'acting' && running ? titleOf(running.tool, running.args) : ''

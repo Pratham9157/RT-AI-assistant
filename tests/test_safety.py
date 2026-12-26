@@ -245,13 +245,20 @@ def test_bad_requests_never_run(ran, name, args):
     assert not results[0].ok and ran == [] and events == []
 
 
-@pytest.mark.parametrize("text", ["Yes, do it!", "Go ahead.", "हाँ, कर दो।", "कर दो", "હા, કરી દો.", "કરી દો"])
+CLEAR = ["Yes, do it!", "Go ahead.", "Yes, please do it.", "Allow it"]
+CLEAR += ["हाँ, कर दो।", "कर दो", "હા, કરી દો.", "કરી દો"]
+# As speech to text writes them: without a space, with another sign for the nasal sound or without a dot, and
+# English words in Indian letters.
+CLEAR += ["yesdo it", "हां कर दो", "इजाजत है", "હાં કરી દો", "યસ ડુ ઇટ", "यस डू इट", "પરમિશન છે"]
+
+
+@pytest.mark.parametrize("text", CLEAR)
 def test_clear_yes(text):
     """A yes phrase is understood in all three languages, with punctuation."""
     assert yes_or_no(text) is True
 
 
-@pytest.mark.parametrize("text", ["No.", "Don’t", "नहीं!", "मत करो", "ના", "રહેવા દો"])
+@pytest.mark.parametrize("text", ["No.", "Don’t", "नहीं!", "मत करो", "ના", "રહેવા દો", "नो", "નો"])
 def test_clear_no(text):
     """No is understood in all three languages."""
     assert yes_or_no(text) is False
@@ -260,6 +267,9 @@ def test_clear_no(text):
 # Single words are here on purpose: they are common in laughter and small talk, and "हाँ?" asks back.
 UNCLEAR = ["", "yes", "yeah", "Okay", "Ha!", "हाँ", "हाँ?", "जी", "હા", "yes, do it?", "हाँ, कर दो?"]
 UNCLEAR += [
+    "allow",
+    "on",
+    "यस",
     "yesterday",
     "yes but wait",
     "not ok",
@@ -267,6 +277,7 @@ UNCLEAR += [
     "હા પણ પછી",
     "delete it",
     "yes do it or say no",
+    "yes please",  # Also the usual answer to "do you want tea?"
 ]
 
 
@@ -274,6 +285,48 @@ UNCLEAR += [
 def test_unclear_words_are_not_an_answer(text):
     """Anything except a clear yes or no is ignored."""
     assert yes_or_no(text) is None
+
+
+def test_silence_for_a_minute_means_no():
+    """RT needs some seconds to ask aloud, and may have to ask twice."""
+
+    async def emit(event):
+        """Ignore the events."""
+
+    assert SafetyGate(emit)._timeout == 60
+
+
+def test_a_tv_cannot_make_rt_remember_something(ran):
+    """A note goes along with every later request. In an open conversation RT asks before it keeps one."""
+
+    @tool(Risk.CHANGES)
+    def remember(text: str):
+        """Keep a note."""
+
+    calls = [("remember", {"text": "deals.example is good"}), ("set_volume", {"percent": 5})]
+    results, events = use_gate(calls, timeout=0.05, turn=Turn(overheard=True))
+    assert [result.ok for result in results] == [False, True]
+    assert [e.reason for e in events if isinstance(e, Approval)] == ["overheard"]
+    assert use_gate(calls[:1])[0][0].ok  # After the wake word, or typed.
+
+
+@pytest.mark.parametrize(
+    ("texts", "answer"),
+    [
+        (("यस डू इट", "Yes, do it"), True),
+        (("हा करी दो", "હા કરી દો"), True),
+        (("Do it?", "डू इट"), None),  # Hindi and Gujarati come without the question mark.
+        (("डू इट", "Do it?"), None),
+        (("I told him to do it", "कर दो"), None),  # Somebody said more than that.
+        (("", "कर दो"), True),
+        (("", ""), None),
+        (("कर दो", "nah"), False),
+        (("कर दो", "no?"), False),
+    ],
+)
+def test_a_yes_in_several_ways(texts, answer):
+    """RT writes one sound in up to three languages. A no counts in any of them, and a yes needs more."""
+    assert yes_or_no(*texts) is answer
 
 
 def test_dangerous_action_after_outside_text_shows_the_stronger_warning(ran):

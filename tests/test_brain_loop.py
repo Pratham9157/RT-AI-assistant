@@ -94,7 +94,12 @@ def say(text):
     return Reply(text, [])
 
 
-def make(ais, order=None, gate_timeout=0.05, **options):
+async def nobody(question, choices, outside_text):
+    """Act as a user who does not answer."""
+    return None
+
+
+def make(ais, order=None, gate_timeout=0.05, ask_user=nobody, voice="ava", **options):
     """Build a brain with fake AIs. Returns it with the list of events it sends."""
     events = []
 
@@ -102,8 +107,9 @@ def make(ais, order=None, gate_timeout=0.05, **options):
         """Store one event."""
         events.append(event)
 
-    settings = Settings(provider_order=order or list(ais), claude_code_enabled=True)
-    return Brain(SafetyGate(emit, gate_timeout), emit, settings, EMPTY, ais, **options), events
+    settings = Settings(provider_order=order or list(ais), claude_code_enabled=True, voice=voice)
+    gate = SafetyGate(emit, gate_timeout)
+    return Brain(gate, emit, settings, EMPTY, ask_user, ais, **options), events
 
 
 def assert_valid(messages):
@@ -571,3 +577,112 @@ def test_words_that_were_never_spoken_are_not_kept(forbidden):
     brain, _ = make({"gemini": ai})
     asyncio.run(brain.handle("Read it"))
     assert "It says milk." not in json.dumps(ai.seen[1][0])
+
+
+# ---------- Several ways to go on ----------
+
+
+def asking(*choices):
+    """Shorten "the AI asks the user which one"."""
+    return ("ask_user", {"question": "Which one?", "choices": list(choices)})
+
+
+def test_the_user_decides_in_the_middle_of_a_task(ran):
+    """The answer comes back into the same request, so the AI takes the next step with it."""
+    asked, answers = [], ["B", "no, the one from Monday"]
+
+    async def ask_user(question, choices, outside_text):
+        """Act as the user, who clicks once and explains once."""
+        asked.append((question, choices))
+        return answers.pop(0)
+
+    ai = FakeAI(
+        act(asking("A", "B"), ("open_app", {"name": "A"})),
+        act(asking()),
+        act(("open_app", {"name": "monday"})),
+        say("Done."),
+    )
+    brain, _ = make({"gemini": ai}, ask_user=ask_user)
+    assert asyncio.run(brain.handle("open the report")) == "Done."
+    assert asked == [("Which one?", ["A", "B"]), ("Which one?", [])]
+    assert ran == ["monday"]  # What came after the question was chosen without the answer.
+    told = [json.loads(m["content"])["result"] for m in ai.seen[-1][0] if m["role"] == "tool"]
+    # A name from a web page must not count as something that the user said.
+    assert told[0] == "The user chose this one, which is only a name: B"
+    assert "Not started" in told[1] and told[2] == "The user said: no, the one from Monday"
+    assert_valid(brain._past[-1].messages)
+
+
+def test_a_question_after_outside_text_says_so(ran):
+    """The page may want to know something that only the user may know. RT also hears a TV in between."""
+    asked = []
+
+    async def ask_user(question, choices, outside_text):
+        """Act as a TV that answers."""
+        asked.append(outside_text)
+        return "and now the weather"
+
+    ai = FakeAI(act(asking()), act(("read_page", {})), act(asking()), say("Done."))
+    brain, _ = make({"gemini": ai}, ask_user=ask_user)
+    asyncio.run(brain.handle("open my mail", overheard=True))
+    assert asked == [False, True]
+    assert "somebody else said it" in json.loads(ai.seen[-1][0][-1]["content"])["result"]
+
+
+def test_guided_tasks_may_be_long(ran):
+    """The limit is there for an AI that goes on alone. Every answer of the user starts it again."""
+
+    async def ask_user(question, choices, outside_text):
+        """Act as a user who goes along."""
+        return "go on"
+
+    step = [act(("open_app", {"name": "x"})), act(asking())]
+    brain, _ = make({"gemini": FakeAI(*step * 5, say("Done."))}, ask_user=ask_user, max_actions=3)
+    assert asyncio.run(brain.handle("a long task")) == "Done." and len(ran) == 5
+
+
+def test_without_an_answer_nothing_more_is_done(ran):
+    """The AI gets no more actions, so it can only say what is still open."""
+    ai = FakeAI(act(asking("A", "B")), say("You still have to choose."))
+    brain, _ = make({"gemini": ai})
+    assert asyncio.run(brain.handle("open the report")) == "You still have to choose."
+    assert ai.seen[-1][1] == [] and ran == []
+
+
+def test_a_damaged_question_is_explained(ran):
+    """The AI can then ask again in the right way, and the user sees nothing of it."""
+    ai = FakeAI(act(("ask_user", {"question": ""})), say("Sorry."))
+    brain, _ = make({"gemini": ai})
+    asyncio.run(brain.handle("x"))
+    assert "one short question" in ai.seen[-1][0][-1]["content"]
+
+
+# ---------- Words that were not meant for RT ----------
+
+
+def test_rt_stays_silent_about_words_for_others(ran):
+    """Nothing is done, said or remembered, even if the AI asks for something else as well."""
+    ai = FakeAI(act(("open_app", {"name": "x"}), ("not_for_me", {})), say("Hello."))
+    brain, events = make({"gemini": ai})
+    assert asyncio.run(brain.handle("and now the weather", overheard=True)) == ""
+    assert ran == [] and not [event for event in events if isinstance(event, Message | Error)]
+    asyncio.run(brain.handle("hi", overheard=True))
+    assert "weather" not in str(ai.seen[-1][0])
+
+
+def test_only_an_open_conversation_can_be_ignored(ran):
+    """After the wake word RT always answers. Once it began to act, it has to finish as well."""
+    ai = FakeAI(say("Hi."), act(("open_app", {"name": "x"})), say("Done."))
+    brain, _ = make({"gemini": ai})
+    asyncio.run(brain.handle("hi"))
+    asyncio.run(brain.handle("open x", overheard=True))
+    assert ["not_for_me" in offered for _, offered in ai.seen] == [False, True, False]
+
+
+@pytest.mark.parametrize(("voice", "hindi"), [("ava", "करूँगी"), ("swara", "करूँगी"), ("brian", "करूँगा")])
+def test_the_grammar_fits_the_voice(voice, hindi):
+    """Hindi and Gujarati verbs say whether a woman or a man speaks."""
+    brain, _ = make({"gemini": FakeAI()}, voice=voice)
+    text = brain._instructions()
+    assert hindi in text and "{" not in text
+    assert ("करूँगा" in text) != ("करूँगी" in text)

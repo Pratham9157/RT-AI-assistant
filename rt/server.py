@@ -19,6 +19,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from rt.events import (
     Approval,
     ApprovalClosed,
+    Choice,
+    ChoiceClosed,
     ClientMessage,
     Error,
     Event,
@@ -26,6 +28,7 @@ from rt.events import (
     PcShown,
     SettingsShown,
     StateChanged,
+    Talking,
     parse_client_message,
 )
 
@@ -41,10 +44,12 @@ class Hub:
         self._windows: set[WebSocket] = set()
         # What a window needs to catch up if it connects late or reconnects.
         self._state = StateChanged(state="idle")
-        self._questions: dict[str, tuple[Approval, float]] = {}  # Open questions and when they expire.
+        # Open questions and when they expire.
+        self._questions: dict[str, tuple[Approval | Choice, float]] = {}
         self._settings: SettingsShown | None = None
         self._notebook: NotebookShown | None = None
         self._pc: PcShown | None = None
+        self._talking: Talking | None = None
         self._unseen: list[Error] = []  # Problems from while no window was open, such as at the start.
 
     async def emit(self, event: Event) -> None:
@@ -52,9 +57,9 @@ class Hub:
         match event:
             case StateChanged():
                 self._state = event
-            case Approval():
+            case Approval() | Choice():
                 self._questions[event.id] = (event, time.monotonic() + event.expires_in)
-            case ApprovalClosed():
+            case ApprovalClosed() | ChoiceClosed():
                 self._questions.pop(event.id, None)
             case SettingsShown():
                 self._settings = event
@@ -62,6 +67,8 @@ class Hub:
                 self._notebook = event
             case PcShown():
                 self._pc = event
+            case Talking():
+                self._talking = event
             case Error() if not self._windows:
                 self._unseen = [*self._unseen, event][-3:]
         for window in list(self._windows):
@@ -75,7 +82,7 @@ class Hub:
         try:
             # Catch up before joining, so older news cannot arrive after newer news.
             unseen, self._unseen = self._unseen, []
-            for event in (self._state, self._settings, self._notebook, self._pc, *unseen):
+            for event in (self._state, self._talking, self._settings, self._notebook, self._pc, *unseen):
                 if event:
                     await window.send_text(event.model_dump_json())
             for question, deadline in list(self._questions.values()):

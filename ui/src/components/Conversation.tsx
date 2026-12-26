@@ -13,9 +13,9 @@ import { LANG, scriptOf } from '../text'
 import { Arriving } from './AnimatedText'
 import { useStickToEnd } from './useStickToEnd'
 
-/** The conversation, or a greeting when nothing has been said yet. */
-export function Conversation({ lines }: { lines: Line[] }) {
-  const list = useStickToEnd<HTMLDivElement>(lines)
+/** The conversation, or a greeting when nothing has been said yet. `room` changes when it gets more or less room. */
+export function Conversation({ lines, room }: { lines: Line[]; room: unknown }) {
+  const list = useStickToEnd<HTMLDivElement>(lines, room)
   return (
     <section aria-labelledby="said" className="h-[clamp(6.5rem,27%,15rem)] w-full shrink-0">
       <h2 id="said" className="sr-only">

@@ -21,7 +21,7 @@ export function pretendSettings(send: (event: RtEvent) => void, kind: string) {
       wake_word_enabled: false,
       wake_words: ['RT'],
       voice_replies: true,
-      voice: 'female',
+      voice: 'ava',
       language: 'auto',
       routines: newUser
         ? []

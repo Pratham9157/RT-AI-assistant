@@ -128,3 +128,58 @@ test('the small window shows one ringing reminder at a time, and how many wait',
   expect(panel().textContent).toContain('One')
   expect(panel().textContent).toContain('2 more')
 })
+
+test('the conversation button turns it on and off, and shows what the core says', () => {
+  act(() => root.render(<App demo={false} start={start} />))
+  act(() => core.onConnection('open', null))
+  const bar = () => document.querySelector('[aria-label="Open conversation"]')
+  click('Keep listening')
+  expect(sent).toEqual([{ type: 'talk', on: true }])
+  expect(button('Keep listening')!.ariaPressed).toBe('false') // The core has not turned it on yet.
+  expect(bar()).toBeNull()
+  act(() => core.onEvent({ type: 'talking', on: true }))
+  expect(button('Keep listening')!.ariaPressed).toBe('true')
+  expect(bar()!.textContent).not.toContain('off') // No wake word is known yet.
+  click('Keep listening')
+  act(() => bar()!.querySelector('button')!.click())
+  expect(sent.slice(1)).toEqual([
+    { type: 'talk', on: false },
+    { type: 'talk', on: false },
+  ])
+})
+
+test('a choice is sent by its number and name, but not by a click in the first half second', () => {
+  act(() => root.render(<App demo={false} start={start} />))
+  act(() => core.onConnection('open', null))
+  act(() => core.onEvent({ type: 'choice', id: 'w', question: 'Which account?', choices: ['Home', 'Work'], outside_text: true, expires_in: 180 }))
+  const work = () => [...document.querySelectorAll('ol button')].find((each) => each.textContent!.includes('2Work')) as HTMLButtonElement
+  const press = () => act(() => work().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })))
+  press()
+  expect(sent).toEqual([])
+  act(() => vi.advanceTimersByTime(600))
+  press()
+  expect(sent).toEqual([{ type: 'choose', id: 'w', text: 'Work' }])
+  act(() => core.onEvent({ type: 'choice_closed', id: 'w' }))
+  expect(work()).toBeUndefined()
+})
+
+test('while RT asks, the window warns about secrets and still shows that RT hears everything', () => {
+  act(() => root.render(<App demo={false} start={start} />))
+  act(() => core.onConnection('open', null))
+  act(() => core.onEvent({ type: 'talking', on: true }))
+  const ask = (id: string, outside_text: boolean) =>
+    act(() => core.onEvent({ type: 'choice', id, question: 'Which?', choices: [], outside_text, expires_in: 180 }))
+  ask('a', true)
+  expect(document.body.textContent).toContain('Never tell it a password')
+  expect(document.querySelector('[aria-label="Open conversation"]')).not.toBeNull()
+  ask('b', false)
+  expect(document.body.textContent).not.toContain('Never tell it a password')
+})
+
+test('typed words answer the question, and the text box says so', () => {
+  act(() => root.render(<App demo={false} start={start} />))
+  act(() => core.onConnection('open', null))
+  act(() => core.onEvent({ type: 'choice', id: 'w', question: 'What is the file called?', choices: [], outside_text: false, expires_in: 180 }))
+  expect(document.querySelector('[aria-label="Type your answer for RT"]')).not.toBeNull()
+  expect(document.querySelector('[aria-label="Type a command for RT"]')).toBeNull()
+})

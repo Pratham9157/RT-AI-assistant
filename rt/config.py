@@ -14,9 +14,12 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import keyring
-from pydantic import AfterValidator, BaseModel, Field, StringConstraints, ValidationError
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints, ValidationError, field_validator
 
 ProviderName = Literal["claude_code", "gemini", "groq", "xai", "ollama"]
+VoiceName = Literal["ava", "emma", "andrew", "brian", "swara", "madhur"]
+# Hindi and Gujarati verbs differ for women and men, so RT's words must fit its voice. See prompt.py.
+MALE_VOICES = {"andrew", "brian", "madhur"}
 
 # Outside the project folder, so personal settings cannot be published to GitHub by accident.
 SETTINGS_FILE = Path(os.environ.get("APPDATA", Path.home())) / "RT" / "settings.json"
@@ -83,8 +86,8 @@ class Settings(BaseModel):
     # Spoken replies use Microsoft's online voices, so their text leaves this PC. Turning this off
     # keeps replies on the screen only.
     voice_replies: bool = True
-    # Which of the two voices speaks. Both exist in all three languages.
-    voice: Literal["female", "male"] = "female"
+    # Who speaks. rt/voice/speaker.py says which of Microsoft's voices each name means.
+    voice: VoiceName = "ava"
     # The language to expect when listening. "auto" works it out from the speech.
     language: Literal["auto", "hi", "gu", "en"] = "auto"
     # Every request takes these along, so there cannot be many.
@@ -96,6 +99,17 @@ class Settings(BaseModel):
     start_with_windows: bool = False
     # The colours of the window. ui/src/style.css says what each name looks like.
     colours: Literal["gulal", "peacock", "moonlight"] = "gulal"
+
+    @field_validator("voice", mode="before")
+    @classmethod
+    def _old_voice(cls, voice: object) -> object:
+        """Accept a file from before version 0.4, when there were two voices without a name."""
+        return {"female": "ava", "male": "andrew"}.get(voice, voice) if isinstance(voice, str) else voice
+
+    @property
+    def voice_is_male(self) -> bool:
+        """Say whether RT speaks with the voice of a man."""
+        return self.voice in MALE_VOICES
 
 
 def load_settings(path: Path = SETTINGS_FILE) -> Settings:

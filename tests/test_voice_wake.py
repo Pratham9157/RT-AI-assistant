@@ -66,10 +66,11 @@ def test_other_typed_words():
 
 
 def test_removing_the_wake_word_from_a_command():
-    """Once awake, आरती at the start was really RT. Commands without a wake word stay the same."""
-    assert wake.remove_wake_word("आरती, क्रोम खोलो", RT) == "क्रोम खोलो"
-    assert wake.remove_wake_word(" yes ", RT) == "yes"
-    assert wake.remove_wake_word("आरती बजाओ", [wake.typed_word("Jarvis")]) == "आरती बजाओ"
+    """Once awake, आरती at the start was really RT. None means that there is no wake word."""
+    assert wake.without_wake_word("आरती, क्रोम खोलो", RT) == "क्रोम खोलो"
+    assert wake.without_wake_word("RT", RT) == ""
+    assert wake.without_wake_word(" yes ", RT) is None
+    assert wake.without_wake_word("आरती बजाओ", [wake.typed_word("Jarvis")]) is None
 
 
 # ---------- Two stages ----------
@@ -113,7 +114,7 @@ def heard(monkeypatch):
 
     vosk = SimpleNamespace(vosk_model_find_word=lambda word: 1 if word in known else -1)
     monkeypatch.setitem(sys.modules, "vosk", SimpleNamespace(KaldiRecognizer=Recognizer))
-    monkeypatch.setattr(models, "vosk_model", lambda language, progress=None: vosk)
+    monkeypatch.setattr(models, "vosk_model", lambda progress=None: vosk)
     monkeypatch.setattr(models, "whisper_model", lambda progress=None: SimpleNamespace(transcribe=transcribe))
     speaker.recently_said.clear()
     return here
@@ -142,6 +143,19 @@ def test_both_stages_must_agree(heard):
     heard.whisper = "R.T. open"
     # The sound after the word is handed back, because it can be the start of the command.
     assert len(detector.hear(SECOND)) == round(0.25 * audio.MIC_RATE)
+
+
+def test_what_follows_the_wake_word_is_known(heard):
+    """The listener needs it to understand a short "RT off", also if Whisper misspelt the name."""
+    detector = wake.WakeDetector(["RT"], [])
+    heard.vosk, heard.whisper = CALL, "RT off."
+    assert detector.hear(SECOND, last=True) is not None
+    assert detector.said == "off."
+    detector.begin()
+    assert detector.said == "" and detector.maybe is None
+    heard.whisper = "Artio."
+    assert detector.hear(SECOND, last=True) is None
+    assert detector.said == "" and detector.maybe == round(0.75 * audio.MIC_RATE)
 
 
 def test_the_word_must_start_the_sentence(heard):

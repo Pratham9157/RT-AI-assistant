@@ -7,7 +7,6 @@ only then runs it. The rules are in docs/PLAN.md, sections 4 and 10.
 
 import asyncio
 import inspect
-import unicodedata
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -16,6 +15,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from rt.events import Action, Approval, ApprovalClosed, Event
+from rt.language import one_of
 from rt.tools.registry import TOOLS, Risk, Tool
 
 # The only words that count as a spoken answer. A fixed list means the AI can never decide that the
@@ -23,46 +23,52 @@ from rt.tools.registry import TOOLS, Risk, Tool
 # A yes must be a phrase. A lone "ha", "okay" or "yeah" is common in laughter, songs and small talk,
 # and speech recognition also hears it in noise. "yes do" is how "yes, do it" is often heard.
 YES = {
-    "yes do it", "yes do", "do it", "go ahead", "yes go ahead",
-    "हाँ कर दो", "हां कर दो", "जी कर दो", "कर दो", "यह कर दो", "haan kar do", "kar do",
-    "હા કરી દો", "હાં કરી દો", "આ કરી દો", "કરી દો", "ha kari do", "kari do",
+    "yes do it", "yes do", "do it", "please do it", "okay do it", "ok do it", "yes please do it",
+    "go ahead", "yes go ahead", "allow it", "yes allow", "yes allow it", "i allow it",
+    "permission granted",
+    "हाँ कर दो", "जी कर दो", "कर दो", "यह कर दो", "हाँ करो", "कर दीजिए", "हाँ कर दीजिए", "ठीक है कर दो",
+    "इजाज़त है", "हाँ इजाज़त है", "परमिशन है", "हाँ परमिशन है", "अलाउ करो", "haan kar do", "kar do",
+    "હા કરી દો", "હાં કરી દો", "આ કરી દો", "કરી દો", "હા કરો", "હા કરી દે", "કરી દે", "કરી નાખો", "હા કરી નાખો",
+    "ઠીક છે કરી દો", "મંજૂરી છે", "હા મંજૂરી છે", "પરમિશન છે", "હા પરમિશન છે", "ha kari do", "kari do",
+    # English words that were taken for Hindi or Gujarati.
+    "यस डू इट", "डू इट", "गो अहेड", "યસ ડુ ઇટ", "યસ ડૂ ઇટ", "ડુ ઇટ", "ગો અહેડ",
 }  # fmt: skip
 # A no may be short, because stopping by mistake is harmless.
 NO = {
     "no", "nope", "nah", "stop", "cancel", "don't", "dont", "do not", "no don't", "no dont",
-    "नहीं", "नही", "ना", "न", "मत करो", "नहीं मत करो", "रुको", "रहने दो", "nahi", "nahin",
-    "ના", "ન", "નહીં", "નહિ", "ના કરો", "ન કરો", "રહેવા દો", "ઊભા રહો",
+    "नहीं", "नही", "ना", "न", "मत करो", "नहीं मत करो", "रुको", "रहने दो", "नो", "स्टॉप", "कैंसल", "nahi",
+    "nahin",
+    "ના", "ન", "નહીં", "નહિ", "ના કરો", "ન કરો", "રહેવા દો", "ઊભા રહો", "નો", "સ્ટોપ", "કેન્સલ",
 }  # fmt: skip
 
 
-def _plain(text: str) -> str:
-    """Lowercase text and drop punctuation, so "Yes!" and "yes" match.
+# A note goes along with every later request. So in an open conversation, where RT also hears a TV or a
+# video, the user has to confirm that they want it.
+CONFIRM_OVERHEARD = {"remember"}
 
-    Punctuation is removed by Unicode category, because the usual regex approach also deletes
-    Hindi and Gujarati vowel signs. NFC makes letters typed in different ways compare equal.
+
+def yes_or_no(*texts: str) -> bool | None:
+    """Return True for a clear spoken yes, False for a clear no, and None for anything else.
+
+    texts are the ways in which one sound can be written, likeliest first. A no counts in any of them. A yes
+    needs more, because an unlikely one can turn other words into it.
     """
-    text = unicodedata.normalize("NFC", text).lower().replace("’", "'")
-    kept = "".join(c if c == "'" or unicodedata.category(c)[0] not in "PS" else " " for c in text)
-    return " ".join(kept.split())
-
-
-_YES, _NO = {_plain(w) for w in YES}, {_plain(w) for w in NO}
-
-
-def yes_or_no(text: str) -> bool | None:
-    """Return True for a clear spoken yes, False for a clear no, and None for anything else."""
-    plain = _plain(text)
-    if plain in _NO:
+    if any(one_of(text, NO) for text in texts):
         return False
-    # With a question mark the user is asking something back, not agreeing.
-    return True if plain in _YES and "?" not in text else None
+    # With a question mark somebody is asking, not agreeing. Only one language may have noticed that.
+    if any("?" in text for text in texts):
+        return None
+    # The likeliest text must be about as short. Otherwise somebody said a longer sentence.
+    words = len(texts[0].split())
+    return True if any(one_of(text, YES) and words <= len(text.split()) + 1 for text in texts) else None
 
 
 @dataclass
 class Turn:
-    """What has happened while answering one user request."""
+    """What RT knows about the request it is working on."""
 
     tainted: bool = False  # True once text from a web page, file or screen has been read.
+    overheard: bool = False  # Said in an open conversation, so it may not come from the user.
 
 
 @dataclass(frozen=True)
@@ -174,7 +180,9 @@ class SafetyGate:
         # Checked first, so that the most dangerous questions also carry the stronger warning.
         if turn.tainted:
             return "after_untrusted_text"
-        return "risky" if tool.risk is Risk.RISKY else None
+        if tool.risk is Risk.RISKY:
+            return "risky"
+        return "overheard" if turn.overheard and tool.name in CONFIRM_OVERHEARD else None
 
     async def _ask(self, call_id: str, name: str, args: dict[str, Any], reason: str) -> bool | None:
         """Show the question and wait. None means that nobody answered, which counts as no."""

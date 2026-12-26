@@ -68,7 +68,7 @@ async function measure() {
   })
   return {
     yes: places.find(({ name }) => name === 'Yes, do it'),
-    others: places.filter(({ name, top, bottom }) => /^(Stop RT|Talk to RT|Listening|Send|Switch to|Done|In 10)/.test(name) && top < bottom),
+    others: places.filter(({ name, top, bottom }) => /^(Stop RT|Talk to RT|Listening|Keep listening|Send|Switch to|Done|In 10)/.test(name) && top < bottom),
   }
 }
 
@@ -88,7 +88,7 @@ for (const screen of ['the main window', 'the Notebook']) {
         for (const height of HEIGHTS) {
           await page.setViewportSize({ width, height })
           const { yes, others } = await page.evaluate(measure)
-          assert.ok(others.length >= 6, `${width} x ${height}: some buttons are missing or hidden. Were they renamed?`)
+          assert.ok(others.length >= 7, `${width} x ${height}: some buttons are missing or hidden. Were they renamed?`)
           for (const other of others) {
             if (overlap(yes, other)) wrong.push(`${width} x ${height}: "Yes" covers "${other.name}"`)
             const inside = other.left >= 0 && other.top >= 0 && other.right <= width && other.bottom <= height
@@ -143,27 +143,37 @@ for (const [width, height] of [[1280, 800], [364, 401]]) {
   })
 }
 
-test('Stop stays where it is when a reminder rings', async () => {
-  const pages = await Promise.all(['', 'ringing'].map((kind) => open(kind, 1280, 800)))
-  await pages[1].getByText('In 10 minutes').first().waitFor()
-  const moved = []
-  for (const width of WIDTHS) {
-    for (const height of HEIGHTS) {
-      const places = []
-      for (const page of pages) {
-        await page.setViewportSize({ width, height })
-        places.push(JSON.stringify(await page.evaluate(measureStop)))
+// What can appear by itself, and what then must be inside the window as well.
+const APPEARING = {
+  ringing: 'In 10 minutes',
+  talk: 'End',
+  choice: 'asha@home.example',
+}
+for (const [kind, needed] of Object.entries(APPEARING)) {
+  test(`Stop stays where it is for ?demo=${kind}, and "${needed}" can be reached`, async () => {
+    const pages = await Promise.all(['', kind].map((each) => open(each, 1280, 800)))
+    await pages[1].getByText(needed).first().waitFor()
+    await pages[1].waitForTimeout(600) // Until it has flown in.
+    const wrong = []
+    for (const width of WIDTHS) {
+      for (const height of HEIGHTS) {
+        await Promise.all(pages.map((page) => page.setViewportSize({ width, height })))
+        const [calm, now] = await Promise.all(pages.map((page) => page.evaluate(measureStop, needed)))
+        if (`${calm.stop}` !== `${now.stop}`) wrong.push(`${width} x ${height}: Stop moved from ${calm.stop} to ${now.stop}`)
+        if (!now.reached) wrong.push(`${width} x ${height}: "${needed}" cannot be clicked`)
       }
-      if (places[0] !== places[1]) moved.push(`${width} x ${height}: from ${places[0]} to ${places[1]}`)
     }
-  }
-  assert.deepEqual(moved, [])
-  for (const page of pages) await page.close()
-})
+    assert.deepEqual(wrong, [])
+    for (const page of pages) await page.close()
+  })
+}
 
-/** Runs in the page: the place of Stop, after a resize. */
-async function measureStop() {
+/** Runs in the page: the place of Stop after a resize, and whether a click on `needed` would reach it. */
+async function measureStop(needed) {
   for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame)
   const { x, y } = document.querySelector('[aria-label^="Stop RT"]').getBoundingClientRect()
-  return [Math.round(x), Math.round(y)]
+  const button = [...document.querySelectorAll('button')].find((each) => each.textContent.includes(needed) && each.offsetParent)
+  const place = button?.getBoundingClientRect()
+  const hit = place && document.elementFromPoint(place.x + place.width / 2, place.y + place.height / 2)
+  return { stop: [Math.round(x), Math.round(y)], reached: Boolean(hit && button.contains(hit)) }
 }
