@@ -32,7 +32,15 @@ from rt.events import (
     UsePc,
 )
 from rt.notebook import Notebook
-from rt.questions import ASK, ASK_AGAIN, ASK_WHOLE_TASK, KEEP_SECRETS, READ_OUTSIDE_TEXT, SURE
+from rt.questions import (
+    ASK,
+    ASK_AGAIN,
+    ASK_FOR_CLICK,
+    ASK_WHOLE_TASK,
+    KEEP_SECRETS,
+    READ_OUTSIDE_TEXT,
+    SURE,
+)
 from rt.safety import Turn
 from rt.tools import registry
 from rt.tools.registry import Risk, tool
@@ -659,7 +667,7 @@ def test_every_question_can_be_answered_by_voice(deleted, case):
     parts = play(steps, **case)
     assert len(deleted) == 1
     (question,) = [each for each in said(parts) if ASK["en"] in each]
-    assert ("I have just read text from outside" in question) == ("tainted" in case)
+    assert (READ_OUTSIDE_TEXT["en"] in question) == ("tainted" in case)
 
 
 def test_without_spoken_replies_a_question_needs_a_click(deleted):
@@ -748,6 +756,118 @@ def test_a_warning_that_was_cut_off_is_said_again(deleted, cuts):
 
     play(steps, tainted=True)
     assert deleted == [True]
+
+
+PLAY = ("click", {"window": "Spotify", "control": "Play Tum Hi Ho"})
+
+
+@pytest.fixture
+def played(monkeypatch):
+    """Provide a harmless click, which RT asks about only if it asks before every step."""
+    monkeypatch.setattr(registry, "TOOLS", {})
+    monkeypatch.setattr("rt.safety.TOOLS", registry.TOOLS)
+    ran = []
+
+    @tool(Risk.RISKY, untrusted_output=True)
+    def click(window: str, control: str):
+        """Click something."""
+        ran.append(control)
+
+    return ran
+
+
+@pytest.mark.parametrize(
+    "answer", [["હા"], ["हाँ"], ["yes"], ["હા વગાડ"], ["હા કરી દે", "हाँ करी दे", "How c they they?"]]
+)
+def test_one_short_yes_is_enough_for_something_harmless(played, answer):
+    """A second question before each step of a song would only annoy."""
+
+    async def steps(app, parts):
+        """Say yes once."""
+        await speak(app, "delete")
+        await parts.asked.wait()
+        await settle()
+        await app.on_speech(*answer)
+
+    parts = play(steps, action=PLAY)
+    assert played == ["Play Tum Hi Ho"] and SURE["en"] not in said(parts)
+
+
+def test_a_clear_yes_may_interrupt_a_harmless_question(played):
+    """The user knows what they asked for. Before something dangerous they have to hear all of it."""
+
+    async def steps(app, parts):
+        """Say yes while RT is still asking. A "hm" is no answer then."""
+        app._speaker.speak_slowly(parts)
+        await speak(app, "delete")
+        await parts.asked.wait()
+        await settle()
+        await app.on_wake()
+        await app.on_speech("yes", over_voice=True)  # Common in small talk, and heard in noise.
+        await settle()
+        assert played == []
+        await app.on_wake()
+        await app.on_speech("હા, કરી દે", over_voice=True)
+        await settle()
+        assert played == ["Play Tum Hi Ho"]
+        await app.stop()
+
+    play(steps, action=PLAY)
+
+
+def test_a_typed_harmless_request_still_needs_a_click(played):
+    """Who typed did not choose to be heard, and somebody else in the room could say yes."""
+
+    async def steps(app, parts):
+        """Type, and let somebody say yes."""
+        await app.on_message(SendText(type="text", text="delete"))
+        await parts.asked.wait()
+        await app.on_wake()
+        await app.on_speech("yes, do it")
+        await settle()
+        assert played == []
+        await app.stop()
+
+    play(steps, action=PLAY)
+
+
+def test_a_video_that_rt_opened_cannot_say_yes(deleted, monkeypatch):
+    """The gate marks such a question. RT asks for a click, once more after a yes, and a spoken no counts."""
+
+    async def steps(app, parts):
+        """Let the video talk, and then say no."""
+        emit = app.gate._emit
+
+        async def marked(event):
+            """Act as if RT had opened a video after it read a page."""
+            await emit(event.model_copy(update={"by_click": True}) if isinstance(event, Approval) else event)
+
+        app.gate._emit = marked
+        await speak(app, "delete")
+        await parts.asked.wait()
+        await settle()
+        for _ in range(4):
+            await app.on_speech("yes, do it")
+            await settle()
+        assert deleted == [] and app._question
+        await app.on_wake()  # RT does not listen for ever.
+        await app.on_speech("no")
+
+    parts = play(steps)
+    assert deleted == [] and len([each for each in said(parts) if ASK_FOR_CLICK["en"] in each]) == 2
+
+
+def test_with_the_setting_the_song_just_plays(played):
+    """The shared settings reach the safety gate, also when the user changes them later."""
+
+    async def steps(app, parts):
+        """Turn it on, and ask for the song."""
+        app._settings.only_ask_if_dangerous = True
+        await speak(app, "delete")
+        await settle()
+
+    assert played == [] and not [e for e in play(steps, action=PLAY).log if ASK["en"] in str(e)]
+    assert played == ["Play Tum Hi Ho"]
 
 
 def test_rt_cannot_agree_with_itself():

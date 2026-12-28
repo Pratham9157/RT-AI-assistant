@@ -284,8 +284,13 @@ def read_screen(
 ) -> str:
     """Read the text, buttons and text boxes visible in a window. Use this before clicking or typing."""
     chosen = _find_window(window)
+    things = _look(chosen)
     lines, letters = [f"Window: {_tidy(chosen.title)} [{chosen.app}]"], 0
-    items = _items(_look(chosen))
+    # The first page is the outermost one. rt/safety.py needs its address: a page can choose its title.
+    pages = [thing.value for thing in things if KINDS.get(thing.kind) == "document" and thing.value]
+    if website := _website(pages[:1]):
+        lines.append(f"Website: {website}")
+    items, before = _items(things), len(lines)
     for item in items[:MAX_CONTROLS]:
         # One long document must not push out everything after it.
         line = _tidy(str(item))[:2_000]
@@ -293,7 +298,7 @@ def read_screen(
         if letters > MAX_LETTERS:
             break
         lines.append(line)
-    if len(lines) - 1 < len(items):
+    if len(lines) - before < len(items):
         lines.append("There is more that is not listed here.")
     if not items:
         lines.append("This app does not tell Windows what it shows, so RT cannot read it.")

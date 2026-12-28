@@ -24,6 +24,8 @@ AGREED = {
     "move_or_rename": ("changes", False),
     "copy_file": ("changes", False),
     "open_app": ("safe", False),
+    "open_settings": ("safe", False),
+    "search_spotify": ("safe", False),
     "focus_window": ("safe", False),
     "arrange_window": ("safe", False),
     "set_volume": ("safe", False),

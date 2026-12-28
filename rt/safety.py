@@ -2,7 +2,8 @@
 
 Why this exists: an AI can misunderstand, mishear, or be tricked by text on a web page. So
 the AI only *requests* actions. This file checks each request, asks the user when needed, and
-only then runs it. The rules are in docs/PLAN.md, sections 4 and 10.
+only then runs it. rt/danger.py says which ones are dangerous. The rules are in docs/PLAN.md, sections 4
+and 10.
 """
 
 import asyncio
@@ -14,6 +15,17 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from rt.config import Settings
+from rt.danger import (
+    WRITES,
+    can_start_sound,
+    in_browser_itself,
+    in_terminal,
+    is_dangerous,
+    is_search,
+    readable,
+    serious_button,
+)
 from rt.events import Action, Approval, ApprovalClosed, Event
 from rt.language import plain
 from rt.tools.registry import TOOLS, Risk, Tool
@@ -25,31 +37,6 @@ CONFIRM_OVERHEARD = {"remember"}
 
 # ---------- What one yes covers ----------
 
-# In a longer task, such as filling in a form, RT asks once for each website or window, and then goes on
-# there. These names on a button always need their own yes. Each also counts as the beginning of a word.
-GRAVE = tuple(
-    "send resend post repost share publish submit upload download reply comment forward schedule "
-    "buy pay purchase order check checkout book reserve donate transfer deposit withdraw sell trade bid tip "
-    "redeem gpay phonepe paytm upi wallet renew upgrade delete remove trash erase clear discard empty "
-    "overwrite replace uninstall install run confirm continue proceed accept agree allow approve authori "
-    "grant sign log account register create subscribe unsubscribe join leave follow unfollow like vote call "
-    "invite block cancel shut turn reset format restart enable disable activate deactivate apply save yes ok "
-    "finish place get start "
-    "भेज सेंड सेन्ड पोस्ट शेयर साझा प्रकाशित सबमिट जमा अपलोड डाउनलोड जवाब टिप्पणी कमेंट फॉरवर्ड फ़ॉरवर्ड "
-    "खरीद भुगतान पे ऑर्डर आर्डर चेक बुक दान ट्रांसफर ट्रान्सफर हटा मिटा डिलीट रिमूव निकाल इंस्टॉल पुष्टि कन्फर्म "
-    "जारी स्वीकार सहमत अनुमति साइन लॉग अकाउंट खाता रजिस्टर सब्सक्राइब सदस्य फॉलो लाइक छोड़ कॉल रद्द कैंसल बंद "
-    "रीसेट बदल हाँ ठीक ओके सेव "
-    "મોકલ સેન્ડ પોસ્ટ શેર પ્રકાશિત સબમિટ જમા અપલોડ ડાઉનલોડ જવાબ ટિપ્પણી કોમેન્ટ કમેન્ટ ફોરવર્ડ ફૉરવર્ડ "
-    "ખરીદ ચૂકવ ચુકવ પે ઓર્ડર ચેક બુક દાન ટ્રાન્સફર કાઢ દૂર ડિલીટ રિમૂવ હટાવ ભૂંસ ઇન્સ્ટોલ પુષ્ટિ "
-    "કન્ફર્મ ચાલુ સ્વીકાર સંમત મંજૂરી સાઇન લૉગ લોગ એકાઉન્ટ ખાતું રજિસ્ટર સબ્સ્ક્રાઇબ ફોલો ફૉલો લાઇક છોડ "
-    "કૉલ કોલ રદ કેન્સલ બંધ રીસેટ બદલ હા ઠીક ઓકે સેવ".split()
-)
-# In a box of a website whose name begins or ends like this, Enter only searches: "Search YouTube".
-SEARCH = {"search", "find"}
-SEARCH_BEGINNINGS = ("खोज", "ढूंढ", "सर्च", "શોધ", "સર્ચ")  # Endings differ, as in खोजें and खोजिए.
-MESSAGE = tuple("message chat reply comment write मैसेज मेसेज संदेश चैट મેસેજ સંદેશ ચેટ".split())
-# Outside a website, their buttons and boxes belong to the browser itself. Its address bar opens anything.
-BROWSERS = {"chrome", "msedge", "brave", "firefox", "opera", "vivaldi", "iexplore"}
 TYPING = ("type_text", "type_and_enter")
 ON_SCREEN = ("click", *TYPING)
 
@@ -62,35 +49,29 @@ def _place(facts: dict[str, Any]) -> str:
 def _same_task(tool: str, facts: dict[str, Any]) -> str:
     """Name the website or window that a yes to this step also covers. Empty if it needs its own yes.
 
+    In a longer task, such as filling in a form, RT asks once for each website or window, and then goes on
+    there.
     facts are what the question shows, and Windows itself reports those. So the AI cannot choose them.
     """
-    if tool not in ON_SCREEN:
+    control = str(facts.get("control", ""))
+    if tool not in ON_SCREEN or not readable(plain(control)):
         return ""
-    website = facts.get("website")
-    if not website and str(facts.get("app", "")).lower() in BROWSERS:
+    if in_browser_itself(facts) or in_terminal(facts):
         return ""
-    name = plain(str(facts.get("control", "")))
-    words = name.split()
-    # RT cannot judge a button in another alphabet, and one without a name shows only what kind it is.
-    known = all(c < "\u0250" or "\u0900" <= c <= "\u097f" or "\u0a80" <= c <= "\u0aff" for c in name)
-    if not known or not name or name in ("button", "link", "image"):
+    if tool == "click" and serious_button(facts, small_too=True):
         return ""
-    if tool == "click" and any(word.startswith(_GRAVE) for word in words):
+    # In a chat, Enter sends the message. In the search of an app, such as Windows' own, it can start one.
+    if tool == "type_and_enter" and not (facts.get("website") and is_search(control)):
         return ""
-    if tool == "type_and_enter":
-        # In a chat, Enter sends the message. In the search of an app, such as Windows' own, it can start one.
-        searches = any(word in SEARCH or word.startswith(SEARCH_BEGINNINGS) for word in (words[0], words[-1]))
-        if not website or not searches or any(word.startswith(_MESSAGE) for word in words):
-            return ""
     return _place(facts)
 
 
-_GRAVE, _MESSAGE = tuple(map(plain, GRAVE)), tuple(map(plain, MESSAGE))
+def _source(window: str, website: str) -> str:
+    """Name where a text was read: the website, because a page can choose the title of its window.
 
-
-def _window(line: str) -> str:
-    """Name a window, from "title [app]". Without numbers, because the count of unread messages changes."""
-    return "".join(c for c in line if not c.isdigit())
+    Other windows are named by "title [app]". Without numbers, because the count of unread messages changes.
+    """
+    return website or "".join(c for c in window if not c.isdigit())
 
 
 @dataclass
@@ -104,9 +85,14 @@ class Turn:
     # of a file or of another window into it. So a yes covers typing only while the user knows what was read.
     read: set[str] = field(default_factory=set)
     windows: dict[str, str] = field(default_factory=dict)
-    may_type: dict[str, set[str]] = field(
-        default_factory=dict
-    )  # What was read when the user agreed, by place.
+    may_type: dict[str, set[str]] = field(default_factory=dict)  # What was read when they agreed, by place.
+    said: str = ""  # The user's own words.
+    seen: list[str] = field(
+        default_factory=list
+    )  # The texts that were read, as long as RT wrote none itself.
+    wrote: bool = False  # True once RT has written something that it could read again.
+    sound: bool = False  # True once RT, after reading outside text, may have started a sound without asking.
+    place = staticmethod(_place)
 
     def read_elsewhere(self, place: str) -> set[str]:
         """List what the AI has read that is not from this website or window."""
@@ -125,10 +111,17 @@ class Turn:
             self.may_type[place] = self.read_elsewhere(place)
 
     def note_reading(self, tool: Tool, call_id: str, text: str) -> None:
-        """Remember where a text came from. The titles of all windows say too little to matter."""
-        if tool.name == "read_screen":  # Its first line is "Window: title [app]".
-            self.read.add(_window(text.partition("\n")[0].removeprefix("Window: ")))
-        elif tool.untrusted_output and tool.name not in (*ON_SCREEN, "list_windows"):
+        """Remember where a text came from. The titles of all windows say too little to matter.
+
+        Neither does a public web page, because everybody can read it.
+        """
+        if tool.name == "read_web_page" or tool.name in ("read_screen", "read_document") and not self.wrote:
+            self.seen.append(text)
+        if tool.name == "read_screen":  # It begins with "Window: title [app]", and maybe "Website: address".
+            first, second = (text + "\n\n").split("\n")[:2]
+            website = second.removeprefix("Website: ") if second.startswith("Website: ") else ""
+            self.read.add(_source(first.removeprefix("Window: "), website))
+        elif tool.untrusted_output and tool.name not in (*ON_SCREEN, "list_windows", "read_web_page"):
             self.read.add(call_id)
 
 
@@ -146,13 +139,19 @@ class ToolResult:
 class SafetyGate:
     """Checks, asks about, and runs actions."""
 
-    def __init__(self, emit: Callable[[Event], Awaitable[None]], timeout: float = 60.0) -> None:
-        """Remember how to reach the window and how long to wait for an answer.
+    def __init__(
+        self,
+        emit: Callable[[Event], Awaitable[None]],
+        timeout: float = 60.0,
+        settings: Settings | None = None,
+    ) -> None:
+        """Remember how to reach the window, how long to wait for an answer, and what the user chose.
 
         A minute, because RT needs up to 10 seconds to ask aloud, and may have to ask twice.
         """
         self._emit = emit
         self._timeout = timeout
+        self._settings = settings or Settings()
         # Questions that have no answer yet. The answer is yes or no, and what the user said with a no.
         self._waiting: dict[str, asyncio.Future[tuple[bool, str]]] = {}
 
@@ -195,17 +194,28 @@ class SafetyGate:
             call_args["target"] = target
             shown_args = target.shown | {k: v for k, v in shown_args.items() if k not in target.shown}
 
-        # 4. Ask first when the rules require it. One yes covers the harmless steps in the same place.
-        place = _same_task(name, shown_args)
+        # 4. Ask first when the rules require it. The user can choose to be asked only about dangerous things.
+        #    Otherwise one yes covers the harmless steps in the same place.
         if name in ON_SCREEN:
-            window = _window(f"{shown_args.get('window')} [{shown_args.get('app')}]")
-            turn.windows[window] = _place(shown_args)
+            window = f"{shown_args.get('window')} [{shown_args.get('app')}]"
+            turn.windows[_source(window, shown_args.get("website", ""))] = _place(shown_args)
+        dangerous = is_dangerous(tool, shown_args, turn)
+        # What came from a TV is for the user to confirm, although it is not dangerous.
+        if self._settings.only_ask_if_dangerous and not dangerous and reason != "overheard":
+            reason = None
+        # Typing is only dangerous because of what was read, and Turn.covers looks at that itself.
+        place = "" if dangerous and name != "type_text" else _same_task(name, shown_args)
         if reason and not turn.covers(name, place):
-            approved, words = await self._ask(call_id, name, shown_args, reason, whole_task=bool(place))
+            approved, words = await self._ask(
+                call_id, name, shown_args, reason, bool(place), dangerous, by_click=dangerous and turn.sound
+            )
             if not approved:
                 return await self._refused(call_id, name, shown_args, silent=approved is None, words=words)
             if place:
                 turn.allow(name, place)
+        elif turn.tainted and can_start_sound(name, shown_args):
+            turn.sound = True
+        turn.wrote = turn.wrote or name in WRITES  # Even if it fails halfway.
 
         # 5. Run it, reporting progress. The turn is marked before running, because even an
         #    error message can contain text from a web page.
@@ -267,7 +277,14 @@ class SafetyGate:
         return "overheard" if turn.overheard and tool.name in CONFIRM_OVERHEARD else None
 
     async def _ask(
-        self, call_id: str, name: str, args: dict[str, Any], reason: str, whole_task: bool
+        self,
+        call_id: str,
+        name: str,
+        args: dict[str, Any],
+        reason: str,
+        whole_task: bool,
+        dangerous: bool,
+        by_click: bool,
     ) -> tuple[bool | None, str]:
         """Show the question and wait. None means that nobody answered, which counts as no.
 
@@ -284,6 +301,8 @@ class SafetyGate:
                     args=args,
                     reason=reason,
                     whole_task=whole_task,
+                    dangerous=dangerous,
+                    by_click=by_click,
                     expires_in=self._timeout,
                 )
             )

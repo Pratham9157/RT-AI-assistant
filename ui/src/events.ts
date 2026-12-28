@@ -43,6 +43,8 @@ export interface Approval {
   tool: string
   args: Args
   reason: 'risky' | 'after_untrusted_text' | 'overheard'
+  dangerous: boolean // False if it cannot lose, send, buy or start anything.
+  by_click: boolean // True if a spoken yes does not count, because RT may have started a video.
   whole_task: boolean // True if a yes also covers the next clicks and typing in this window for this task.
   expires_in: number // Seconds until silence counts as "no".
 }
@@ -114,6 +116,7 @@ export interface Settings {
   language: 'auto' | 'hi' | 'gu' | 'en'
   routines: Routine[] // At most 10.
   pictures_enabled: boolean // Whether RT may send a picture of a window to an AI. It still asks each time.
+  only_ask_if_dangerous: boolean // Whether RT asks only before dangerous actions.
   start_with_windows: boolean
   colours: Colours
 }

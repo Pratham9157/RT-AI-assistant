@@ -137,7 +137,7 @@ class Brain:
             self._past.clear()
         self._notes = notes
         messages = [{"role": "user", "content": text}]
-        turn = Turn(overheard=overheard)
+        turn = Turn(overheard=overheard, said=text)
         request = _Request(messages, list(self._settings.provider_order), turn, unsure=overheard)
         # "In 10 seconds" means from now, and not from when the AI has thought about it.
         asked_at.set(at or self._notebook.now())
@@ -370,6 +370,12 @@ class Brain:
         # A choice can come from a web page. Clicking on it must not turn its text into an order.
         if answer in given.choices:
             return ToolResult(True, f"The user chose this one, which is only a name: {answer}")
+        # After outside text, a page could have made the AI ask for something private, such as a code. Then
+        # it is not the user's own order, and RT asks before it types that into a website.
+        if request.turn.tainted:
+            request.turn.read.add("the user's answer")
+        else:
+            request.turn.said += f"\n{answer}"
         words = f"The user said: {answer}"
         if request.turn.overheard:  # In an open conversation RT hears everybody.
             words += "\n(If this is no answer, somebody else said it. Then ask again.)"

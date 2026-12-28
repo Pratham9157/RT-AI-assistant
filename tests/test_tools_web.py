@@ -202,6 +202,17 @@ def test_play_youtube_in_hindi_and_gujarati(query, internet, browser):
     assert httpx.URL(address).params["search_query"] == query
 
 
+def test_a_profile_gets_only_a_checked_address(browser, monkeypatch):
+    """A profile is started as a program, so nothing but a real address may reach it."""
+    monkeypatch.setattr(web.browser, "show_in_profile", lambda *asked: browser.append(asked) or "in Work")
+    assert "in Work" in web.open_website("news.example", profile="Work")
+    assert browser == [("https://news.example", "Work")]
+    for bad in ("--load-extension=x", "file:///C:/x.exe", "javascript:alert(1)"):
+        with pytest.raises((ValueError, httpx.InvalidURL)):
+            web.open_website(bad, profile="Work")
+    assert len(browser) == 1
+
+
 def test_the_ai_hears_in_which_tab_it_opened(browser):
     """So RT can tell the user what really happened, and a new tab opens only if they want one."""
     assert web.open_website("news.example") == "The website is open in the same tab."

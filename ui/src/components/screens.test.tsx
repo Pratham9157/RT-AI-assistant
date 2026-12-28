@@ -32,6 +32,7 @@ const saved: SettingsShown = {
     language: 'auto',
     routines: [{ name: 'Good night', steps: 'Lock the PC' }],
     pictures_enabled: false,
+    only_ask_if_dangerous: false,
     start_with_windows: false,
     colours: 'gulal',
   },
@@ -51,7 +52,7 @@ const book: NotebookShown = {
   reminders: [daily],
 }
 const pc: PcShown = { type: 'pc', volume: 60, muted: false, brightness: 50, battery: 80, charging: false }
-const question: Approval = { type: 'approval', id: 'q', tool: 'delete_file', args: {}, reason: 'risky', whole_task: false, expires_in: 30 }
+const question: Approval = { type: 'approval', id: 'q', tool: 'delete_file', args: {}, reason: 'risky', dangerous: true, by_click: false, whole_task: false, expires_in: 30 }
 
 let root: Root
 let core: Listener
@@ -354,8 +355,11 @@ test('without voice nothing can be recorded, and without the core nothing can be
   expect(document.querySelector('dialog')!.textContent).toContain('RT is not running')
 })
 
-test('the two new settings are saved like the others', () => {
+test('the settings about this PC are saved like the others', () => {
   open()
+  click('Only ask before dangerous actions')
+  expect(lastSave()).toEqual({ ...saved.settings, only_ask_if_dangerous: true })
+  click('Only ask before dangerous actions')
   expect(control<HTMLInputElement>('Let RT see windows').checked).toBe(false)
   click('Let RT see windows')
   click('Open RT when Windows starts')

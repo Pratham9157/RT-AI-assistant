@@ -103,7 +103,7 @@ export function startDemo(listener: Listener, kind: string): Link {
       be('asking')
       // As in the core: of all actions, only those in another window can be allowed for the whole task.
       const whole_task = tool === 'click'
-      onEvent({ type: 'approval', id, tool, args, reason, whole_task, expires_in: 60 })
+      onEvent({ type: 'approval', id, tool, args, reason, dangerous: !whole_task, by_click: false, whole_task, expires_in: 60 })
       const approved = await new Promise<boolean>((resolve) => {
         answerQuestion = resolve
         setTimeout(resolve, patience * 1000, usual)

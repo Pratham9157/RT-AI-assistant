@@ -345,8 +345,13 @@ def clicked(monkeypatch):
 
     @tool(Risk.SAFE, untrusted_output=True)
     def read_screen(title: str = "", app: str = "msedge"):
-        """Read a window, in the form of the real action."""
-        return f"Window: {title} [{app}]\nsome text"
+        """Read a window, in the form of the real action. In the browser it names the website."""
+        website = (
+            f"Website: {'mail' if title.startswith(('Mail', 'Inbox')) else 'shop'}.example\n"
+            if app == "msedge"
+            else ""
+        )
+        return f"Window: {title} [{app}]\n{website}some text"
 
     @tool(Risk.SAFE, untrusted_output=True)
     def read_document(path: str):
@@ -440,6 +445,8 @@ def test_the_browsers_own_bars_are_not_part_of_a_task():
     # Enter in the search of Windows starts an app. A click in another program is fine.
     facts = {"app": "searchhost", "window": "Search", "control": "Search"}
     assert _same_task("click", facts) and not _same_task("type_and_enter", facts)
+    # In a terminal, each letter can be an answer, such as "y".
+    assert not _same_task("type_text", {"app": "WindowsTerminal", "window": "x", "control": "PowerShell"})
 
 
 FILE = ("read_document", {"path": "diary.txt"})
@@ -477,6 +484,16 @@ def test_typing_asks_again_after_something_private_was_read(clicked, calls, ques
     """What is typed into a page is known to that website at once."""
     _, events = use_gate(calls, yes)
     assert len(asked(events)) == questions
+
+
+def test_a_yes_on_a_page_for_signing_in_covers_nothing_more(clicked):
+    """There, each "Next" can be the one that signs in. The same words on another website are harmless."""
+    twice = ("click", "Next"), ("click", "Next")
+    _, events = use_gate(steps(*twice, site="accounts.google.com"), yes)
+    assert len(asked(events)) == 2 and not any(
+        each.whole_task for each in events if isinstance(each, Approval)
+    )
+    assert len(asked(use_gate(steps(*twice), yes)[1])) == 1
 
 
 def test_a_yes_does_not_cover_another_website_or_task(clicked):

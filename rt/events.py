@@ -55,6 +55,10 @@ class Approval(BaseModel):
     reason: Literal["risky", "after_untrusted_text", "overheard"]
     # True if a yes also covers the next harmless clicks and typing in the same website or window.
     whole_task: bool = False
+    # False if it cannot lose, send, buy or start anything. Then a short "yes" is enough. See rt/danger.py.
+    dangerous: bool = True
+    # True if only a click counts as a yes. RT may have started a video, and that could say "yes, do it".
+    by_click: bool = False
     expires_in: float  # Seconds until silence counts as "no".
 
 

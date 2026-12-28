@@ -30,6 +30,7 @@ export function pretendSettings(send: (event: RtEvent) => void, kind: string) {
             { name: 'કામ શરૂ', steps: 'ક્રોમમાં મારો ઈમેલ ખોલો અને વોલ્યુમ બંધ કરો' },
           ],
       pictures_enabled: false,
+      only_ask_if_dangerous: false,
       start_with_windows: false,
       colours: 'gulal',
     },

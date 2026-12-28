@@ -35,7 +35,7 @@ def test_defaults_for_a_new_user(tmp_path):
     """With no file, everything that needs the user's own choice is off."""
     new = load_settings(tmp_path / "none.json")
     assert not (new.claude_code_enabled or new.wake_word_enabled)
-    assert not (new.pictures_enabled or new.start_with_windows)
+    assert not (new.pictures_enabled or new.start_with_windows or new.only_ask_if_dangerous)
 
 
 @pytest.mark.parametrize(("old", "new"), [("female", "ava"), ("male", "andrew"), ("madhur", "madhur")])

@@ -12,12 +12,17 @@ Safety:
 """
 
 import contextlib
+import json
+import os
 import re
+import subprocess
 import time
 import webbrowser
+import winreg
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
+from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -192,6 +197,56 @@ def show(address: str, new_tab: bool = False) -> str:
             return place
     _open_new_tab(address, website)
     return "in a new tab"
+
+
+# What Windows calls the usual browser, its program, and where it keeps its profiles.
+_WITH_PROFILES = {
+    "ChromeHTML": ("chrome.exe", "Google/Chrome"),
+    "MSEdgeHTM": ("msedge.exe", "Microsoft/Edge"),
+    "BraveHTML": ("brave.exe", "BraveSoftware/Brave-Browser"),
+}
+_USUAL = r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice"
+_PROGRAMS = r"Software\Microsoft\Windows\CurrentVersion\App Paths"
+
+
+def _usual_browser() -> tuple[str, Path]:
+    """Return the full path of the user's usual browser, and the folder with its profiles."""
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _USUAL) as key:
+        kind = winreg.QueryValueEx(key, "ProgId")[0]
+    if kind not in _WITH_PROFILES:
+        raise LookupError("RT knows the profiles of Chrome, Edge and Brave only.")
+    program, folder = _WITH_PROFILES[kind]
+    for place in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        with contextlib.suppress(OSError), winreg.OpenKey(place, rf"{_PROGRAMS}\{program}") as key:
+            return winreg.QueryValueEx(key, "")[0].strip('"'), Path(
+                os.environ["LOCALAPPDATA"], folder, "User Data"
+            )
+    raise LookupError("RT could not find the browser's program.")
+
+
+def _profiles(folder: Path) -> dict[str, list[str]]:
+    """List the browser's profiles: the folder of each, and the names that a user may call it by."""
+    known = json.loads((folder / "Local State").read_text(encoding="utf-8"))["profile"]["info_cache"]
+    return {
+        place: [about[each] for each in ("name", "gaia_name", "user_name") if about.get(each)] or [place]
+        for place, about in known.items()
+    }
+
+
+def show_in_profile(address: str, profile: str) -> str:
+    """Open a checked address in one profile of the browser, such as the one for work."""
+    program, folder = _usual_browser()
+    profiles, wanted = _profiles(folder), system._plain(profile)
+    found = [place for place, names in profiles.items() if wanted in map(system._plain, [place, *names])]
+    found = found or [
+        place for place, names in profiles.items() if any(wanted in system._plain(name) for name in names)
+    ]
+    if len(found) != 1:
+        names = ", ".join(names[0] for names in profiles.values())
+        raise LookupError(f"Ask the user which profile. The browser has these: {names}.")
+    # The folder's name comes from the browser's own list, and the address was checked.
+    subprocess.Popen([program, f"--profile-directory={found[0]}", address])
+    return f"in the profile {profiles[found[0]][0]}"
 
 
 def _switch(view: View, website: str) -> View | None:

@@ -44,6 +44,12 @@ ACTIONS
 - You work in steps. If you need to look at the screen, a page or a file first, request that action \
 right away. You get its result and then continue.
 - RT asks the user before anything risky, so request the action instead of asking for permission.
+- Take the action made for the job: open_website with "profile" for one of several browser profiles, \
+search_spotify for music in Spotify, open_settings for Windows Settings. run_command is the last resort, \
+because RT must ask before each command. Its "purpose" is what the user hears, so say it in a few plain \
+words of their language.
+- Finish the whole task without stopping in between: search, look, and then press Play yourself. To open a \
+link or a search result, click it.
 - Nothing happens unless you request an action. Never announce one without requesting it in the same \
 answer.
 - Say that something worked only if its result has "ok": true. Otherwise say plainly what went wrong.

@@ -1,5 +1,7 @@
 """Tests for going on in the open browser. The whole browser is pretended, so no real window is touched."""
 
+import contextlib
+import json
 import os
 from types import SimpleNamespace
 
@@ -553,6 +555,77 @@ def test_a_browser_that_does_not_start_is_reported(monkeypatch):
     monkeypatch.setattr(browser.webbrowser, "open", lambda address: False)
     with pytest.raises(RuntimeError, match="could not open"):
         browser.show(NEWS)
+
+
+# ---------- Profiles ----------
+
+
+@pytest.fixture
+def profiles(monkeypatch, tmp_path):
+    """Pretend that Chrome is the usual browser, and has three profiles. Returns what was started."""
+    keys = {
+        browser._USUAL: {"ProgId": "ChromeHTML"},
+        rf"{browser._PROGRAMS}\chrome.exe": {"": r'"C:\Chrome\chrome.exe"'},
+    }
+
+    @contextlib.contextmanager
+    def open_key(place, name):
+        """Open one of the pretend places in the registry."""
+        if name not in keys:
+            raise FileNotFoundError(name)
+        yield keys[name]
+
+    monkeypatch.setattr(browser.winreg, "OpenKey", open_key)
+    monkeypatch.setattr(browser.winreg, "QueryValueEx", lambda key, name: (key[name], 1))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    folder = tmp_path / "Google" / "Chrome" / "User Data"
+    folder.mkdir(parents=True)
+    known = {
+        "Default": {"name": "Asha", "user_name": "asha@home.example"},
+        "Profile 1": {"name": "Work", "gaia_name": "Asha Patel", "user_name": "asha@work.example"},
+        "Profile 2": {"name": "ગુજરાતી"},
+    }
+    (folder / "Local State").write_text(json.dumps({"profile": {"info_cache": known}}), encoding="utf-8")
+    started = []
+    monkeypatch.setattr(browser.subprocess, "Popen", started.append)
+    return SimpleNamespace(started=started, keys=keys)
+
+
+@pytest.mark.parametrize(
+    ("said", "place"),
+    [
+        ("work", "Profile 1"),
+        ("WORK", "Profile 1"),
+        ("asha@work.example", "Profile 1"),
+        ("Default", "Default"),
+        ("Asha", "Default"),  # The whole name of one, and only a part of another.
+        ("patel", "Profile 1"),
+        ("ગુજરાતી", "Profile 2"),
+    ],
+)
+def test_a_website_opens_in_the_profile_the_user_named(profiles, said, place):
+    """By the name of the profile, of its owner, or the address."""
+    assert browser.show_in_profile(SHOP, said).startswith("in the profile")
+    assert profiles.started == [[r"C:\Chrome\chrome.exe", f"--profile-directory={place}", SHOP]]
+
+
+@pytest.mark.parametrize("said", ["example", "school", "Default --load-extension=x"])
+def test_an_unclear_profile_is_asked_about(profiles, said):
+    """RT names the ones there are, so that it can let the user choose. Nothing opens."""
+    with pytest.raises(LookupError, match="Ask the user which profile.*Asha, Work, ગુજરાતી"):
+        browser.show_in_profile(SHOP, said)
+    assert profiles.started == []
+
+
+def test_a_browser_without_profiles_says_so(profiles):
+    """RT then has to open the website in the normal way."""
+    profiles.keys[browser._USUAL]["ProgId"] = "FirefoxURL"
+    with pytest.raises(LookupError, match="Chrome, Edge and Brave only"):
+        browser.show_in_profile(SHOP, "work")
+    profiles.keys[browser._USUAL]["ProgId"] = "BraveHTML"  # Chosen, but its program is gone.
+    with pytest.raises(LookupError, match="could not find"):
+        browser.show_in_profile(SHOP, "work")
+    assert profiles.started == []
 
 
 # ---------- Back, tabs and closing ----------

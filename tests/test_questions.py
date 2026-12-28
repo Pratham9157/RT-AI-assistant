@@ -4,10 +4,12 @@ from pathlib import Path
 
 import pytest
 
+from rt.answers import nearly_yes, yes_or_no
 from rt.events import Approval
 from rt.questions import (
     ANYTHING,
     ASK,
+    ASK_FOR_CLICK,
     ASK_WHOLE_TASK,
     LIMIT,
     MORE_ON_SCREEN,
@@ -49,11 +51,12 @@ def test_a_question_says_everything():
 @pytest.mark.parametrize(
     ("tool", "args", "said"),
     [
-        ("open_website", {"url": "https://evil.example/log?pin=4711"}, ": evil.example/log?pin=4711."),
-        ("open_website", {"url": "https://google.com:x@evil.example/a"}, ": evil.example/a."),
+        ("open_website", {"url": "https://evil.example/log?pin=4711"}, "open evil.example/log?pin=4711."),
+        ("open_website", {"url": "https://google.com:x@evil.example/a"}, "open evil.example/a."),
         ("open_website", {"url": "google.com." + "x" * 60 + ".evil.example/a"}, "xx.evil.example"),
         ("open_website", {"url": "http://[broken"}, "http://[broken"),
-        ("run_command", {"command": "Stop-Service x", "timeout_seconds": 30}, "on your PC: Stop-Service x."),
+        # The purpose comes from the AI, so after outside text RT does not repeat it.
+        ("run_command", {"command": "Stop-Service x", "purpose": "help you"}, "I want to run a command. "),
         (
             "click",
             {"window": "My Bank", "website": "evil.example", "control": "Pay"},
@@ -115,7 +118,7 @@ def test_a_folder_is_called_a_folder(tmp_path, monkeypatch):
         ("run_command", {"command": "Remove-Item -Recurse C:/Users/me/Documents; echo done/open notepad"}),
         ("delete_file", {"path": "C:/a/" + "x" * 200}),
         ("click", {"window": "Bank", "control": "Pay", "app": "Edge"}),
-        ("open_website", {"url": "https://evil.example/www.google.com"}),
+        ("open_website", {"url": "https://evil.example/www.google.com", "profile": "Work"}),
         ("click", {}),
     ],
 )
@@ -136,8 +139,9 @@ def test_a_question_after_outside_text_warns(language):
 def test_every_risky_action_has_its_own_sentence():
     """A new risky action needs a sentence in all three languages."""
     risky = {name for name, tool in TOOLS.items() if tool.risk is Risk.RISKY}
-    # Closing something asks after outside text. Then the user must hear what it is.
-    assert set(WANTS) == risky | CONFIRM_OVERHEARD | {"close_app", "close_tab"}
+    # These ask after outside text. Then the user must hear what it is.
+    others = {"close_app", "close_tab", "open_website", "play_youtube", "open_file"}
+    assert set(WANTS) == risky | CONFIRM_OVERHEARD | others
     assert all(set(words) == {"en", "hi", "gu"} for words in WANTS.values())
 
 
@@ -148,8 +152,43 @@ def test_every_question_knows_the_words_of_its_action():
         assert doing(Approval(id="1", tool=tool, args=args, reason="risky", expires_in=60)), tool
     restart = Approval(id="1", tool="power", args={"action": "restart"}, reason="risky", expires_in=60)
     assert "restart" in doing(restart) and "shut" not in doing(restart)
-    unknown = Approval(id="1", tool="open_file", args={}, reason="after_untrusted_text", expires_in=60)
+    unknown = Approval(id="1", tool="copy_file", args={}, reason="after_untrusted_text", expires_in=60)
     assert doing(unknown) == ""
+
+
+def test_a_command_is_never_read_aloud():
+    """Nobody can follow a script by ear. RT says what it is for, and shows it on the screen."""
+    args = {"command": "Get-NetIPAddress -AddressFamily IPv4", "purpose": "see your IP address"}
+    question = ask_about("run_command", **args, timeout_seconds=30)
+    assert question == (
+        f"I want to run a command for this: see your IP address. {MORE_ON_SCREEN['en']} {ASK['en']}"
+    )
+
+
+def test_a_harmless_question_is_one_short_sentence():
+    """The warning and the look at the screen are for something dangerous, or nobody listens to them."""
+    question = Approval(
+        id="1",
+        tool="click",
+        args={"window": "Spotify", "control": "Play Tum Hi Ho", "app": "Spotify", "next_to": "x"},
+        reason="after_untrusted_text",
+        dangerous=False,
+        expires_in=60,
+    )
+    assert spoken_question(question, "en") == f"I want to click Play Tum Hi Ho in Spotify. {ASK['en']}"
+
+
+def test_people_name_the_button_when_they_agree():
+    """Before "Send" they say "हाँ, भेज दो". A long name could be a whole sentence chosen by a page."""
+
+    def words(control, tool="click"):
+        """List the words that count for this button."""
+        args = {"control": control}
+        return doing(Approval(id="1", tool=tool, args=args, reason="risky", expires_in=60)).split()
+
+    assert "भेज" in words("Send") and "ખરીદ" in words("Buy now") and "હટાવી" in words("Delete forever")
+    assert "भेज" in words("Message", "type_and_enter") and "भेज" not in words("Delete")
+    assert "install" in words("Install now") and "weather" not in words("yes the weather is nice today")
 
 
 def test_choices_are_numbered():
@@ -158,3 +197,50 @@ def test_choices_are_numbered():
     assert spoken_choice("Which one?", ["x" * 99]) == f"Which one? 1: {'x' * LIMIT}...."
     assert spoken_choice("What is it called?", []) == "What is it called?"
     assert spoken_choice("કયું એકાઉન્ટ?", list("abcde")) == "કયું એકાઉન્ટ? 5 options screen પર છે."
+
+
+def question_about(tool, dangerous=True, **args):
+    """Make a question. Only what matters for the words is filled in."""
+    return Approval(id="1", tool=tool, args=args, reason="risky", dangerous=dangerous, expires_in=60)
+
+
+@pytest.mark.parametrize(
+    "answer", "ok show me|yes, open it|sure, search that|हाँ दिखाओ|हाँ खोलो|हाँ बजाओ|હા બતાવ|હા ખોલ".split("|")
+)
+def test_looking_at_the_screen_first_is_no_yes(answer):
+    """RT asks people to look at the details on the screen, and "ok, show me" must not buy anything."""
+    for question in (
+        question_about("click", window="Shop", control="Buy now"),
+        question_about("run_command", command="x", purpose="see the time"),
+        question_about("type_and_enter", window="Chat", control="Message", text="hi"),
+    ):
+        assert yes_or_no(answer, doing=doing(question)) is None
+        assert not nearly_yes(answer, doing=doing(question))
+    harmless = question_about("click", dangerous=False, window="Spotify", control="Play")
+    assert yes_or_no(answer, doing=doing(harmless)) is True
+
+
+@pytest.mark.parametrize(
+    ("answer", "question"),
+    [
+        ("हाँ भेज दो", question_about("click", window="Chat", control="Send")),
+        ("હા મોકલી દે", question_about("type_and_enter", window="Chat", control="Message", text="hi")),
+        ("yes, buy it", question_about("click", window="Shop", control="Buy now")),
+        ("yes press it", question_about("click", window="Shop", control="Checkout")),
+        ("हाँ चला दो", question_about("run_command", command="x", purpose="see the time")),
+        ("yes, open it", question_about("open_website", url="evil.example")),
+    ],
+)
+def test_the_words_for_exactly_this_are_a_yes(answer, question):
+    """People name what they want."""
+    assert yes_or_no(answer, doing=doing(question)) is True
+
+
+@pytest.mark.parametrize("language", ["en", "hi", "gu"])
+def test_rt_asks_for_a_click_if_a_video_could_answer(language):
+    """The sentence must not be a yes itself, if RT hears its own voice."""
+    question = question_about("delete_file", path="a.txt").model_copy(update={"by_click": True})
+    said = spoken_question(question, language)
+    assert said.endswith(ASK_FOR_CLICK[language]) and ASK[language] not in said
+    assert not yes_or_no(ASK_FOR_CLICK[language], doing="delete")
+    assert not nearly_yes(ASK_FOR_CLICK[language], doing="delete")

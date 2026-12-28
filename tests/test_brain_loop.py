@@ -729,6 +729,32 @@ def test_a_question_after_outside_text_says_so(ran):
     assert "somebody else said it" in json.loads(ai.seen[-1][0][-1]["content"])["result"]
 
 
+def test_after_outside_text_an_answer_counts_as_private(ran, monkeypatch):
+    """A page could make the AI ask for a code. Then RT asks before it types that code into a website.
+
+    What the user says before that is their own order, like the request itself.
+    """
+    turns, answers = [], iter(["use friend.example", "the code is 4711"])
+
+    async def ask_user(question, choices, outside_text):
+        """Act as a user who tells everything."""
+        return next(answers)
+
+    ai = FakeAI(act(asking()), act(("read_page", {})), act(asking()), act(("read_page", {})), say("Done."))
+    brain, _ = make({"gemini": ai}, ask_user=ask_user)
+    real = brain._gate.run
+
+    async def run(name, args, turn, **more):
+        """Remember what RT knows about this request."""
+        turns.append(turn)
+        return await real(name, args, turn, **more)
+
+    monkeypatch.setattr(brain._gate, "run", run)
+    asyncio.run(brain.handle("sign me up"))
+    assert turns[-1].said == "sign me up\nuse friend.example"
+    assert "the user's answer" in turns[-1].read
+
+
 def test_guided_tasks_may_be_long(ran):
     """The limit is there for an AI that goes on alone. Every answer of the user starts it again."""
 

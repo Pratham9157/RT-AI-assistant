@@ -43,7 +43,15 @@ from rt.events import (
 )
 from rt.language import is_stop, language_of, one_of
 from rt.notebook import Notebook, Reminder
-from rt.questions import ASK_AGAIN, KEEP_SECRETS, SURE, doing, spoken_choice, spoken_question
+from rt.questions import (
+    ASK_AGAIN,
+    ASK_FOR_CLICK,
+    KEEP_SECRETS,
+    SURE,
+    doing,
+    spoken_choice,
+    spoken_question,
+)
 from rt.safety import SafetyGate, Turn
 from rt.server import Hub
 
@@ -170,7 +178,7 @@ class App:
     def __init__(self, hub: Hub, settings: Settings, pc: PC, notebook: Notebook) -> None:
         """Prepare RT. connect() must be called before use, because the parts also need this object."""
         self._hub, self._settings, self._pc, self._notebook = hub, settings, pc, notebook
-        self.gate = SafetyGate(self.emit)
+        self.gate = SafetyGate(self.emit, settings=settings)
         self._requests: list[asyncio.Task[None]] = []  # The one being worked on, and those behind it.
         self._working = asyncio.Lock()  # Held by the request being worked on, so two never overlap.
         self._question: Approval | None = None  # The question waiting for an answer, if any.
@@ -455,11 +463,20 @@ class App:
         RT asks a second time at most twice: "Really?" after a short yes, and once when it did not understand.
         After that it only listens, so it never nags. The window still shows the question.
         """
-        answer, nearly = yes_or_no(*texts, doing=doing(question)), nearly_yes(*texts)
+        words = doing(question)
+        answer, nearly = yes_or_no(*texts, doing=words), nearly_yes(*texts, doing=words)
         asked = self._yes_by_voice and not over_voice  # A yes counts only for a question RT asked aloud.
+        # For something harmless one short yes is enough, and a clear one may also interrupt the question.
+        easy = not question.dangerous and self._may_ask_aloud() and (answer or (nearly and asked))
         if answer is False:
             self.gate.answer(question.id, False, more_than_no(texts[0]))
-        elif asked and (answer or (nearly and self._nearly)):
+        elif question.by_click:  # A video that RT opened could have said this.
+            await self._show("asking")
+            if (answer or nearly) and self._yes_by_voice and not self._unclear and self._may_ask_aloud():
+                self._unclear = True  # Said only once more, or RT would talk with the video for ever.
+                self._ask_aloud(ASK_FOR_CLICK[self._language])
+            return
+        elif easy or (asked and (answer or (nearly and self._nearly))):
             self.gate.answer(question.id, True)
         elif (answer or nearly) and not self._nearly and self._may_ask_aloud():
             if question.reason == "after_untrusted_text" and not self._yes_by_voice and not self._repeated:

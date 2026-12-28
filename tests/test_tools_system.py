@@ -14,6 +14,7 @@ import pytest
 
 from rt.events import PcShown
 from rt.tools import system
+from rt.tools.registry import TOOLS
 from rt.tools.system import Window
 
 
@@ -151,6 +152,67 @@ def test_open_app_never_guesses_or_runs_text(said, pc):
     with pytest.raises(LookupError, match="match|closest"):
         system.open_app(said)
     assert pc.calls == []
+
+
+def test_a_page_of_the_settings(pc):
+    """Without a command, so RT does not have to ask."""
+    system.open_settings("bluetooth")
+    assert pc.calls == [("startfile", "ms-settings:bluetooth")]
+
+
+@pytest.mark.parametrize("page", ["", "a b", "../x", "display?x=1", "Https://evil", "wifi&calc"])
+def test_only_the_name_of_a_page_reaches_windows(page):
+    """Nothing else can be slipped in behind it."""
+    with pytest.raises(ValueError):
+        TOOLS["open_settings"].arguments.model_validate({"page": page})
+
+
+def test_spotify_shows_the_results(pc, monkeypatch):
+    """The words are written so that they stay words, whatever they are."""
+    windows = [*WINDOWS]
+    monkeypatch.setattr(system, "_windows", lambda: windows)
+    assert "not appeared" in system.search_spotify("tum hi ho")
+    windows.append(Window(9, "Spotify Free", "Spotify", False))
+    pc.calls.clear()
+    said = system.search_spotify("केसरिया & x:y/z?")
+    asked = "%E0%A4%95%E0%A5%87%E0%A4%B8%E0%A4%B0%E0%A4%BF%E0%A4%AF%E0%A4%BE%20%26%20x%3Ay%2Fz%3F"
+    assert pc.calls[0] == ("startfile", f"spotify:search:{asked}") and "read_screen" in said
+
+
+def test_without_the_spotify_app_the_ai_hears_another_way(monkeypatch):
+    """Windows only says that nothing can open such an address."""
+
+    def nothing(address):
+        """Act like Windows when no app belongs to it."""
+        raise OSError("no app")
+
+    monkeypatch.setattr(os, "startfile", nothing)
+    with pytest.raises(RuntimeError, match="open_website"):
+        system.search_spotify("kesariya")
+
+
+@pytest.mark.parametrize(
+    ("command", "refused"),
+    [
+        ("Start-Process chrome.exe -ArgumentList '--profile-directory=Default','https://a.example'", True),
+        ("start spotify:", True),
+        ("Start-Process ms-settings:bluetooth", True),
+        ("cmd /c start https://example.com", True),
+        # RT has no other way to do these.
+        ("Start-Process chrome.exe -ArgumentList '--incognito'", False),
+        ("Get-Process chrome", False),
+        ("Start-Process chrome; Get-Date", False),
+        ("ipconfig", False),
+    ],
+)
+def test_no_command_just_to_open_something(command, refused):
+    """Each command asks the user, and RT has actions for this that do not."""
+    asked = {"command": command, "purpose": "x"}
+    if refused:
+        with pytest.raises(ValueError, match="open_website"):
+            TOOLS["run_command"].arguments.model_validate(asked)
+    else:
+        TOOLS["run_command"].arguments.model_validate(asked)
 
 
 # ---------- Windows ----------
@@ -479,9 +541,9 @@ def test_run_command_runs_the_exact_text():
     async def go():
         """Run the commands side by side to keep the test quick."""
         return await asyncio.gather(
-            system.run_command("Write-Output 'નમસ્તે \"a\" \\'; $env:X = '1; 2'; $env:X"),
-            system.run_command("'x' * 50000"),
-            system.run_command("Write-Output before; cmd /c exit 3"),
+            system.run_command("Write-Output 'નમસ્તે \"a\" \\'; $env:X = '1; 2'; $env:X", "test"),
+            system.run_command("'x' * 50000", "test"),
+            system.run_command("Write-Output before; cmd /c exit 3", "test"),
             return_exceptions=True,
         )
 
@@ -499,7 +561,7 @@ def test_run_command_leaves_nothing_running(how, monkeypatch):
 
     async def go():
         """Wait until the child program is running, then end the command."""
-        task = asyncio.create_task(system.run_command(slow, 1 if how == "timeout" else 20))
+        task = asyncio.create_task(system.run_command(slow, "test", 1 if how == "timeout" else 20))
         children = []
         async with asyncio.timeout(10):
             while not any(name == "PING.EXE" for name, _ in children) and not task.done():

@@ -12,6 +12,8 @@ const TITLES: Record<string, string> = {
   // Apps and windows
   open_app: 'Opening {name^}',
   close_app: 'Closing {name^}',
+  open_settings: 'Opening Windows Settings: {page}',
+  search_spotify: 'Searching Spotify for {query}',
   focus_window: 'Switching to {name^}',
   arrange_window: 'Changing the {name^} window: {action}',
   list_windows: 'Checking which windows are open',
@@ -29,7 +31,7 @@ const TITLES: Record<string, string> = {
   lock_pc: 'Locking the PC',
   power: 'Power: {action}',
   cancel_power: 'Cancelling the shutdown',
-  run_command: 'Running a command: {command}',
+  run_command: 'Running a command: {purpose}',
   // Using other windows
   read_screen: 'Reading {window}',
   click: 'Clicking {control} in {window}',

@@ -164,6 +164,17 @@ def test_passwords_are_never_shown(pc):
     assert "hunter2" not in screen.read_screen() and screen.read_screen().count("cannot read") == 2
 
 
+def test_reading_a_page_names_its_website(pc):
+    """By its address, because a page can call itself anything. The page around an advert counts."""
+    page = (DOCUMENT, "Bank", {"value": "https://www.evil.example/a?b=1", "read_only": True})
+    pc.show(page, (TEXT, "Website: bank.example"), (DOCUMENT, "", {"value": "https://ads.example"}))
+    assert screen.read_screen().split("\n")[:3] == [
+        "Window: Chat - Notepad [notepad]", "Website: www.evil.example", "Website: bank.example"
+    ]  # fmt: skip
+    pc.show((DOCUMENT, "Letter", {"value": "Dear Asha"}))  # In Word it is the text.
+    assert "Website" not in screen.read_screen()
+
+
 def test_a_huge_window_is_cut_short(pc):
     """The AI is told that something is missing, instead of believing it saw everything."""
     pc.show(*[(BUTTON, f"Button {i}") for i in range(screen.MAX_CONTROLS + 5)])

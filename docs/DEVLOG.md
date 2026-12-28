@@ -977,3 +977,48 @@ First each complaint was reproduced and measured, then changed. The causes were 
 - **Not checked:** the owner's own microphone, speakers and room. The voices of Sarvam, because nobody has given RT a key yet.
   The new rules for browser tabs on the owner's real desktop. Bluetooth speakers. And outside an open
   conversation, RT still misses about 7 of 10 calls of its name while it speaks.
+
+## 39. RT asks only when it matters, and understands every yes: 2026-12-28 13:35
+
+The owner: "the ai works much better now!" But RT read whole commands aloud when it asked for permission. To play one
+song on Spotify, it asked three times. And it only understood "yes, do it", in English. They wanted a setting with which RT asks
+"before deleting any files or performing any dangerous actions" and otherwise just does what it is told. This is version 0.6.0.
+
+**Why only English worked: a mistake of ours.** RT writes each sound down in three languages. To its English ear, "હા, કરી દે" sounds
+like "How c they they?". A rule from version 0.5 threw an answer away if any of the three had a question mark. Of 119 clear yeses in
+Hindi and Gujarati, spoken by computer voices, 88 were lost. Now 6 are.
+
+| File, in order | What changed | Why |
+|---|---|---|
+| `rt/answers.py`, `rt/language.py` | Judges each way to write a sound by itself. Many more words, such as "થવા દે" and "ठीक है". Doubled vowel signs count once | The mistake above |
+| `rt/danger.py` (new) | Says whether an action is dangerous. It looks at the button, the box, the address, and what RT has read | One place for the line between "ask" and "just do it" |
+| `rt/safety.py`, `rt/config.py`, `rt/events.py`, `rt/brain/loop.py` | The setting `only_ask_if_dangerous`. The question says whether it is dangerous, and whether only a click counts | [Rule 2](PLAN.md#4-safety-rules) |
+| `rt/questions.py`, `rt/app.py` | Says what a command is for, and never the command. For something harmless a short yes is enough | Nobody can judge a command by ear |
+| `rt/tools/system.py`, `web.py`, `browser.py`, `rt/brain/prompt.py` | `open_settings`, `search_spotify`, and websites in a chosen browser profile. A command that only opens something is refused | The AI used a command to open YouTube in one Chrome profile, and each command has to ask |
+| `rt/tools/screen.py` | Names the website when it reads a page | A page can choose its title, but not its address |
+| `ui/src/components/SettingsScreen.tsx`, `Approval.tsx`, `ui/src/describe.ts`, `events.ts`, `shapes.ts`, `demo.ts`, `demoSettings.ts` | The switch in Settings under "This PC". The card names the switch if RT asks about something harmless | People find a setting when they need it |
+| `tests/`, `ui/src/*.test.*` | `test_danger.py` is new | |
+| `docs/`, `README.md`, `ui/screenshots/`, `pyproject.toml` | The rules, the setting, new pictures | |
+
+- **Why the setting is off at first:** a website can give a button a wrong name. Everybody should decide for themselves whether fewer
+  questions are worth that.
+- **Why commands always ask, even harmless ones:** RT cannot tell what a command does, and neither can a list of words. So
+  RT got proper actions for what the AI had used commands for.
+- **Tried with the real AI,** with pretend actions: with the setting on, "play Kesariya on Spotify" took three steps and no question, in
+  English, Hindi and Gujarati. The next song, a Chrome profile and the Bluetooth page needed none either. Deleting and
+  commands still asked.
+- **Found by the security review,** by attacking the new rules with pretend actions. The first version of them was not good enough. All fixed, each with
+  a test, except for one that is written down as a [limit](PLAN.md#accepted-limits):
+  - "Ok, show me" counted as a yes for "Buy now", because "show" was in the list of words for every action.
+  - "Don't save" ran without a question. It has no dangerous word in it, and loses the user's work.
+  - Several harmless steps together can do harm. The AI could write a private text into a text file, give the file the ending
+    ".html" and open it, and the page would send the text away.
+  - RT trusts an address that stood in what it read. But the AI could first write the address into a file itself, and then read it.
+  - "Continue" is harmless, except on a page for signing in, where it can open all mails to a stranger's app.
+  - A video that RT opened could have said "yes, do it" to RT's next question.
+  - Some rules were too strict: "Yesterday" counted as "yes", and "Amazon.com" as a program, because old programs end in ".com".
+- **Rules broken on purpose** to see whether a test notices: 68 after the review. 65 were noticed at once. For the other three, tests were added.
+- **Checked:** 1,775 tests of the core, 121 of the window and 10 of its layout in a real browser. None of 856 things that RT
+  wrote down from recordings of about 300 real people counts as a yes.
+- **Not checked:** the real Spotify app and real Chrome profiles, because the tests must not open anything on the owner's screen.
+  A yes in the owner's own voice. And whether every website calls its buttons what RT expects.

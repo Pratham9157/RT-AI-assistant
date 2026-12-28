@@ -19,6 +19,8 @@ const question: Question = {
   tool: 'delete_file',
   args: { path: 'C:\\a\u202Egnp.exe', html: '<img src=x onerror=alert(1)>', count: 3, none: '' },
   reason: 'risky',
+  dangerous: true,
+  by_click: false,
   whole_task: false,
   expires_in: 30,
   deadline: 0,
@@ -84,6 +86,35 @@ test('a yes for the whole task says so, in the part that never scrolls away', ()
   expect(words.textContent).toMatch(/next clicks and typing in this window.*asks again before it sends, pays or deletes/)
   expect(words.closest('[role=region]')).toBeNull() // The scrolling part.
   expect(about()).toContain('ask-whole')
+})
+
+test('a harmless question says how to be asked less often, and a dangerous one never does', () => {
+  const reason = () => document.querySelector('#ask-reason')!.textContent
+  ask({ tool: 'click', dangerous: false, reason: 'after_untrusted_text' })
+  expect(reason()).toContain('turn on “Only ask before dangerous actions” in Settings')
+  ask({ id: 'q2', tool: 'click', reason: 'after_untrusted_text' })
+  expect(reason()).toContain('could try to trick RT')
+  expect(reason()).not.toContain('Settings')
+  ask({ id: 'q3', tool: 'remember', dangerous: false, reason: 'overheard' })
+  expect(reason()).toContain('check that this came from you')
+})
+
+test('the AI cannot make its purpose look like a fact, and the whole command is there', () => {
+  ask({ tool: 'run_command', args: { command: 'Remove-Item C:\\x', purpose: 'see the time' } })
+  const shown = document.querySelector('#ask-exact')!.textContent
+  expect(shown).toContain('Remove-Item C:\\x')
+  expect(shown).toContain("purpose, in the AI's wordssee the time")
+})
+
+test('while RT listens, the card shows a yes in each language', () => {
+  const asked = { ...question, deadline: performance.now() + 30_000 }
+  act(() => root.render(<Approval question={asked} others={0} listening demo={false} groups={[]} onAnswer={onAnswer} />))
+  for (const yes of ['yes, do it', 'हाँ, कर दो', 'હા, કરી દે']) expect(document.body.textContent).toContain(yes)
+  // A video could say these. "No" is always fine.
+  const muted = { ...asked, by_click: true }
+  act(() => root.render(<Approval question={muted} others={0} listening demo={false} groups={[]} onAnswer={onAnswer} />))
+  expect(document.body.textContent).toContain('Only a click counts as a yes here')
+  expect(document.body.textContent).not.toContain('“yes, do it”')
 })
 
 test('the exact action and arguments are shown as text, with hidden characters marked', () => {

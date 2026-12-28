@@ -23,13 +23,15 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from urllib.parse import quote
 
 import comtypes
 import comtypes.client
 import psutil
 from pycaw.pycaw import AudioUtilities
-from pydantic import Field
+from pydantic import AfterValidator, Field
 
+from rt.config import one_line
 from rt.tools.files import safe_path
 from rt.tools.registry import Risk, tool
 
@@ -132,6 +134,41 @@ def open_app(
                 bring_to_front(new[0])  # Windows sometimes leaves a new window behind the others.
             return f"Opened {chosen}."
     return f"Started {chosen}, but no new window has appeared yet."
+
+
+@tool(Risk.SAFE)
+def open_settings(
+    page: Annotated[
+        str,
+        Field(
+            pattern=r"^[a-z][a-z-]{1,40}$",
+            description="The part after 'ms-settings:', e.g. 'bluetooth', 'network-wifi', 'display'",
+        ),
+    ],
+) -> str:
+    """Open one page of Windows Settings."""
+    os.startfile(f"ms-settings:{page}")
+    return "Opened. Windows shows its first page if it has none of that name."
+
+
+@tool(Risk.SAFE)
+def search_spotify(query: Annotated[str, Field(min_length=1, max_length=200)]) -> str:
+    """Search for a song, artist or playlist in the Spotify app. Then click a 'Play' button to start it."""
+    try:
+        os.startfile(f"spotify:search:{quote(query, safe='')}")
+    except OSError as error:
+        raise RuntimeError("Spotify is not installed as an app. open_website can open it instead.") from error
+    for _ in range(50):  # Starting Spotify can take some seconds.
+        windows = [window for window in _windows() if _plain(window.app) == "spotify"]
+        if windows:
+            with contextlib.suppress(RuntimeError):
+                bring_to_front(windows[0])
+            time.sleep(1)  # The results come from the internet.
+            return (
+                "Spotify shows the results. Use read_screen with 'Spotify', then click Play at the best one."
+            )
+        time.sleep(0.1)
+    return "Spotify is starting. Its window has not appeared yet."
 
 
 # ---------- Windows ----------
@@ -643,6 +680,25 @@ def is_locked() -> bool:
 
 # ---------- Commands ----------
 
+# The AI liked to open apps and websites with a command. RT has to ask before every command, and the actions
+# made for it need no question. Private windows are left out, because only a command can open those.
+_OPENS = re.compile(
+    r"\s*(?:start-process|saps|start|explorer(?:\.exe)?|(?:cmd(?:\.exe)?\s+/c\s+)start)\s(?!.*(?:incognito|inprivate))"
+    r".*(?:https?://|spotify|ms-settings:|chrome|msedge|brave|firefox)",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _needs_a_command(command: str) -> str:
+    """Refuse a command that only opens something."""
+    # Several commands in one can do more than opening.
+    if _OPENS.match(command) and not re.search(r"[;|&\n]", command):
+        raise ValueError(
+            "Do not use a command to open things. Use open_website (its 'profile' opens one Chrome profile), "
+            "open_app, open_settings or search_spotify, which need no permission."
+        )
+    return command
+
 
 def _end_with_children(pid: int) -> None:
     """End a command that RT started, together with every program it started."""
@@ -657,10 +713,16 @@ def _end_with_children(pid: int) -> None:
 
 @tool(Risk.RISKY, untrusted_output=True)
 async def run_command(
-    command: Annotated[str, Field(min_length=1, max_length=2000)],
+    command: Annotated[str, Field(min_length=1, max_length=2000), AfterValidator(_needs_a_command)],
+    purpose: Annotated[
+        str,
+        Field(min_length=1, max_length=80, description="In the user's language, e.g. 'see your IP address'"),
+        AfterValidator(one_line),
+    ],
     timeout_seconds: Annotated[int, Field(ge=1, le=120)] = 30,
 ) -> str:
     """Run a PowerShell command and return its output. Use only when no other action can do the job."""
+    # purpose is only for the question that the user hears.
     # The command travels as data in an environment variable, so it runs exactly as the user saw
     # it. The fixed text around it makes the output readable in every language, and passes on the
     # error code of the last program that ran.

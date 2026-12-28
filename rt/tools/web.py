@@ -160,13 +160,21 @@ def search_web(query: Query, new_tab: NewTab = False) -> str:
 
 
 @tool(Risk.CHANGES)
-def open_website(url: Url, new_tab: NewTab = False) -> str:
+def open_website(
+    url: Url,
+    new_tab: NewTab = False,
+    profile: Annotated[
+        str, Field(max_length=100, description="Name of a browser profile, only if the user wants that one")
+    ] = "",
+) -> str:
     """Open a web address in the browser."""
     address = _web_address(url)
     # Letters from another alphabet can imitate a known name, such as a Russian "а" in "apple.com".
     if not address.host.isascii():
         real = address.raw_host.decode("ascii")
         raise ValueError(f"This name has unusual letters and may be a fake. Its real form is {real}.")
+    if profile:
+        return f"The website is open {browser.show_in_profile(str(address), profile)}."
     return f"The website is open {browser.show(str(address), new_tab)}."
 
 

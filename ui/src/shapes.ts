@@ -83,6 +83,8 @@ export type Drawing = keyof typeof DRAWINGS
 /** The drawing for each action. One that is missing here gets a lightning bolt. */
 const OF_TOOL: Record<string, Drawing> = {
   open_app: 'window',
+  open_settings: 'pc',
+  search_spotify: 'search',
   close_app: 'close',
   focus_window: 'window',
   arrange_window: 'window',

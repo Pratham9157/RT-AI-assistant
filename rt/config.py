@@ -99,6 +99,9 @@ class Settings(BaseModel):
     # Off by default. When it is on, RT may send a picture of a window to an AI, for windows that cannot
     # be read as text. It still asks each time.
     pictures_enabled: bool = False
+    # Off by default. When it is on, RT asks only before dangerous actions, and does everything else at once.
+    # rt/danger.py says what is dangerous.
+    only_ask_if_dangerous: bool = False
     # Off by default. Reminders only ring while RT is open, so some users want it to open by itself.
     start_with_windows: bool = False
     # The colours of the window. ui/src/style.css says what each name looks like.

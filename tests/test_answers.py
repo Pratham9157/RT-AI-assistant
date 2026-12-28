@@ -83,11 +83,30 @@ def test_unclear_words_are_not_an_answer(text):
         (("", ""), None),
         (("कर दो", "nah"), False),
         (("कर दो", "no?"), False),
+        # What RT's ears really wrote down for a clear yes. In version 0.5 the "?" of the English nonsense
+        # spoiled it, so only an English yes worked.
+        (("હા કરી દે", "हाँ करी दे", "How c they they?"), True),
+        (("हाँ कर दो", "હા કર દો", "How c they do?"), True),
+        (("હા કર દ", "हांँ कर दे", "Haw got it be."), True),
+        (("How cool they", "हा खोली दे", "હા કરી દે"), True),
+        # The likeliest one could be a real question, so this is only nearly a yes.
+        (("How hard are they?", "हा हा करी दे", "હા હા કરી દે"), None),
+        (("हाँ कर दो", "yes, do it?"), None),
+        (("હા કરી દે", "मत कर दे"), True),
+        (("Ha curry they", "મત હા કરી દે", "हाँ कर दे"), None),
     ],
 )
 def test_a_yes_in_several_ways(texts, answer):
     """RT writes one sound in up to three languages. A no counts in any of them, and a yes needs more."""
     assert yes_or_no(*texts) is answer
+
+
+def test_a_question_that_only_the_english_ear_heard_is_nearly_a_yes():
+    """A clear "કરી દો" also came as "Can you do?". RT asks once more, because it could be that question."""
+    assert yes_or_no("કરી દો", "करी दो", "Can you do?") is None and nearly_yes(
+        "કરી દો", "करी दो", "Can you do?"
+    )
+    assert not nearly_yes("Can you do?", "કરી દો", "करी दो")
 
 
 # What people really answer when somebody asks them "may I?".
@@ -159,3 +178,77 @@ def test_a_short_yes_needs_a_second_one(text):
 def test_these_are_not_even_nearly_a_yes(text):
     """Asking back, scraps of small talk, and doubts."""
     assert not nearly_yes(text)
+
+
+GOING = "open play start run खोल खोलो बजा चला चालू ખોલ ખોલી વગાડ વગાડી ચાલુ ચલાવી"
+
+
+@pytest.mark.parametrize(
+    "text",
+    """હા કર|હા કરી દે|કરી નાખ|હા ભાઈ કરી દે|ઓકે કરી દે|હા થવા દે|હા આગળ વધ|કરી દે ને|હા જલ્દી કરી દે|હા તો કર|હા કરો|
+    હા ખોલી દે|હા વગાડ|હા ચાલુ કર|હા ચલાવી દે|हाँ कर|हाँ करो|कर दे|हाँ भाई कर दो|हाँ बजा दो|हाँ खोलो|हाँ चालू करो|
+    हाँ होने दो|हाँ हो जाने दो|हाँ यार कर दे|कर दो ना|ठीक है कर दो|हाँ जल्दी कर दो|yes open it|yeah go for it|
+    yes bro do it""".split("|"),
+)
+def test_how_people_really_say_yes(text):
+    """They say "yes, play it" and "do it, brother", and seldom exactly "yes, do it"."""
+    assert yes_or_no(text.strip(), doing=GOING) is True
+
+
+@pytest.mark.parametrize(
+    "text",
+    "હા|હા હા|હા જી|બરાબર છે|પાક્કું|ચાલશે|હા ચાલશે|हाँ|जी हाँ|हाँ भाई|सही है|पक्का|चलेगा|हाँ क्यों नहीं|yes|sure|ok".split(
+        "|"
+    ),
+)
+def test_a_short_yes_is_nearly_one(text):
+    """It is enough for something harmless. Before something dangerous RT asks once more."""
+    assert yes_or_no(text) is None and nearly_yes(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    "ના કર|જવા દે|રહેવા દે|છોડી દે|હમણાં નહીં|जाने दो|छोड़ दो|रहने दो|मत करो|अभी नहीं|बाद में|not now|"
+    "leave it|don't".split("|"),
+)
+def test_how_people_really_say_no(text):
+    """ "जाने दो" and "જવા દે" mean "leave it", although they look like "let it happen"."""
+    assert yes_or_no(text, doing=GOING) is False
+
+
+@pytest.mark.parametrize(
+    "text",
+    """હા પણ ઊભો રહે|બીજું ગીત વગાડ|હા હું આવું છું|કરી દઉં|हाँ मम्मी आ रहा हूँ|दूसरा गाना चलाओ|हाँ लेकिन रुको|
+    play another song|how could they|yes but wait|don't open it|do not play it""".split("|"),
+)
+def test_other_talk_is_no_yes(text):
+    """The words of the action count only together with a yes, and next to nothing else."""
+    assert not yes_or_no(text.strip(), doing=GOING) and not nearly_yes(text.strip(), doing=GOING)
+
+
+@pytest.mark.parametrize(
+    "text",
+    "खोल दो|open it|जल्दी करो|काम करो|होने दो|"
+    "ચાલો જલ્દી કરો|થવા દો|go for it|continue with the work|delete it".split("|"),
+)
+def test_words_that_people_also_say_to_others_are_only_nearly_a_yes(text):
+    """As in "hurry up". Before something dangerous RT then asks "Really?"."""
+    does = f"delete {GOING}"
+    assert yes_or_no(text, doing=does) is None and nearly_yes(text, doing=does)
+    yes = "હા " if text > "\u0a80" else "हाँ " if text > "\u0900" else "yes "
+    assert yes_or_no(yes + text, doing=does) is True
+
+
+@pytest.mark.parametrize("text", ["I can do it", "yes I can do it now", "I do it"])
+def test_who_does_it_themselves_does_not_agree(text):
+    """RT must not do it then."""
+    assert yes_or_no(text) is None and not nearly_yes(text)
+
+
+def test_the_name_of_a_button_cannot_turn_a_no_into_a_yes():
+    """RT also accepts the words on the button. One called "Don't save" must not change what no means."""
+    assert yes_or_no("okay, don't", doing="don't save") is False
+    assert not yes_or_no("don't do it", doing="don't save") and not nearly_yes(
+        "don't do it", doing="don't save"
+    )
+    assert not yes_or_no("no do it not", doing="no not")

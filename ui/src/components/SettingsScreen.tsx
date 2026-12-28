@@ -111,7 +111,7 @@ export function SettingsScreen({ state, connected, demo, frame, meter, send, dis
   )
 }
 
-/** What RT may see on this PC, and when it opens. */
+/** When RT asks, what it may see on this PC, and when it opens. */
 function PcSettings({ settings, onEdit }: { settings: Settings; onEdit: (edits: Edits) => void }) {
   return (
     <section aria-labelledby="pc-title" className={`${CARD} flex flex-col gap-6`}>
@@ -119,8 +119,14 @@ function PcSettings({ settings, onEdit }: { settings: Settings; onEdit: (edits: 
         This PC
       </h3>
       <Switch
+        label="Only ask before dangerous actions"
+        about="RT then opens, plays, searches, types and clicks at once. It still asks before it deletes, sends, buys, installs or signs in, before it shuts the PC down or runs a command, and when it cannot tell what a button does. Off means that it asks before every click and every text."
+        on={settings.only_ask_if_dangerous}
+        onChange={(on) => onEdit({ only_ask_if_dangerous: on })}
+      />
+      <Switch
         label="Let RT see windows"
-        about="When a window has no text that RT can read, such as a photo or a game, RT can send a picture of that window to an AI. The picture can show private things, so RT asks you each time."
+        about="When a window has no text that RT can read, such as a photo or a game, RT can send a picture of that window to an AI. The picture can show private things. RT asks you each time, unless it only asks before dangerous actions."
         on={settings.pictures_enabled}
         onChange={(on) => onEdit({ pictures_enabled: on })}
       />

@@ -1,9 +1,9 @@
 """What RT says aloud when it needs an answer: before a risky action, and when there are several ways.
 
-So the user can allow or guide everything by voice. For a risky action the window shows the exact details,
-but a user who talks to RT may not be looking. So RT says in one plain sentence what it is about to do, with
-the details that matter: which file, which website, which command. It also says when there is more to see on
-the screen, such as the rest of a long command.
+So the user can allow or guide everything by voice. The window shows the exact details, but a user who talks
+to RT may not be looking. So RT says in one short sentence what it is about to do, with the details that
+matter: which file, which website, which button. Nobody can follow a command by ear, so RT only says what it
+is for. Before something dangerous it also says when there is more to see on the screen.
 
 None of the sentences says whether RT is male or female, because the user chooses the voice.
 """
@@ -14,7 +14,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from rt.events import Approval
-from rt.language import language_of
+from rt.language import language_of, plain
 
 LIMIT = 60  # Letters. Nobody can follow a longer name or text by ear.
 
@@ -46,9 +46,24 @@ WANTS = {
         "gu": "PC ને {action} કરવાનું છે.",
     },
     "run_command": {
-        "en": "I want to run this command on your PC: {command}.",
-        "hi": "आपके PC पर यह command चलाना है: {command}।",
-        "gu": "તમારા PC પર આ command ચલાવવાનો છે: {command}.",
+        "en": "I want to run a command for this: {purpose}.",
+        "hi": "इसके लिए एक command चलाना है: {purpose}।",
+        "gu": "આના માટે એક command ચલાવવાનો છે: {purpose}.",
+    },
+    "open_website": {
+        "en": "I want to open {url}.",
+        "hi": "{url} खोलना है।",
+        "gu": "{url} ખોલવાનું છે.",
+    },
+    "play_youtube": {
+        "en": "I want to play {query} on YouTube.",
+        "hi": "YouTube पर {query} चलाना है।",
+        "gu": "YouTube પર {query} વગાડવાનું છે.",
+    },
+    "open_file": {
+        "en": "I want to open {path}.",
+        "hi": "{path} को खोलना है।",
+        "gu": "{path} ને ખોલવાનું છે.",
     },
     "click": {
         "en": "I want to click {control} in {window}.",
@@ -77,6 +92,12 @@ WANTS = {
     },
 }
 A_FOLDER = {"en": "the folder {} with everything in it", "hi": "पूरा folder {}", "gu": "આખું folder {}"}
+# The words for the purpose come from the AI. After it read outside text, somebody else may have chosen them.
+A_COMMAND = {
+    "en": "I want to run a command.",
+    "hi": "एक command चलाना है।",
+    "gu": "એક command ચલાવવાનો છે.",
+}
 # For the other actions, which ask only because RT has just read outside text.
 ANYTHING = {
     "en": "I want to do this: {}.",
@@ -90,9 +111,15 @@ MORE_ON_SCREEN = {
 }
 # A page or file can contain orders for the AI, so this action may not be what the user wants.
 READ_OUTSIDE_TEXT = {
-    "en": "Careful, I have just read text from outside, and it may have caused this.",
-    "hi": "ध्यान दें, अभी बाहर का text पढ़ा गया है, शायद यह उसी की वजह से है।",
-    "gu": "ધ્યાન રાખજો, હમણાં બહારનું text વંચાયું છે, કદાચ આ એના કારણે છે.",
+    "en": "Careful, a page or file may have caused this.",
+    "hi": "ध्यान दें, शायद यह किसी page या file की वजह से है।",
+    "gu": "ધ્યાન રાખજો, કદાચ આ કોઈ page કે file ના કારણે છે.",
+}
+# Instead of ASK. RT may have started a video after it read a page, and that could say "yes, do it" aloud.
+ASK_FOR_CLICK = {
+    "en": "For this one, please press Yes or No in the window.",
+    "hi": "इसके लिए window में Yes या No दबाइए।",
+    "gu": "આના માટે window માં Yes કે No દબાવો.",
 }
 # Short, and without the words that count as a yes, so RT can never answer its own question.
 ASK = {"en": "Shall I?", "hi": "कर दूँ?", "gu": "કરી દઉં?"}
@@ -104,24 +131,48 @@ ASK_WHOLE_TASK = {
 }
 # After a single "yes", which is common in small talk, or a yes in the middle of the question. Not "Sure?",
 # because that is also an answer. RT could take its own echo for the second yes.
-SURE = {"en": "Really?", "hi": "पक्का?", "gu": "પાક્કું?"}
+SURE = {"en": "Really?", "hi": "सच में?", "gu": "ખરેખર?"}
 # People also agree with the words of the action, as in "yes, close it". Only those of the action that RT asks
 # about count, because "yes, close it" must not delete anything.
+# For something harmless, people use all of these. RT hears "વગાડ" (play) as "બગાડ" too. Not for something
+# dangerous: "ok, show me" is what people say when RT asks them to look at the screen.
+_GOING = (
+    "open play start run click press select show search type "
+    "खोल खोलो खोलिए चला चलाओ चलाइए चालू शुरू बजा बजाओ बजाइए लगा लगाओ दबा दबाओ क्लिक प्ले ओपन स्टार्ट रन दिखा दिखाओ "
+    "सर्च टाइप लिख लिखो "
+    "ખોલ ખોલી ખોલો ચલાવ ચલાવી ચલાવો ચાલુ શરૂ વગાડ વગાડી વગાડો બગાડ લગાવ લગાવી દબાવ દબાવી ક્લિક પ્લે ઓપન સ્ટાર્ટ રન "
+    "બતાવ બતાવી સર્ચ ટાઇપ લખ લખી"
+)
 _DOING = {
     "shut_down": "shut down turn off शट डाउन शटडाउन बंद શટ ડાઉન શટડાઉન બંધ",
     "restart": "restart रीस्टार्ट રીસ્ટાર્ટ",
     "sleep": "sleep स्लीप સ્લીપ",
-    "delete_file": "delete remove डिलीट हटा मिटा ડિલીટ હટાવી કાઢી",
+    "delete_file": "delete remove डिलीट हटा हटाओ मिटा मिटाओ निकाल ડિલીટ હટાવ હટાવી કાઢ કાઢી ભૂંસી",
     "organise_folder": "sort organise organize tidy लगा ગોઠવી",
     "close_tab": "close बंद બંધ",
     "close_app": "close बंद બંધ",
-    "run_command": "run चला ચલાવી",
-    "click": "click press क्लिक दबा ક્લિક દબાવી",
-    "type_text": "type write टाइप लिख ટાઇપ લખી",
-    "type_and_enter": "type write search टाइप लिख सर्च ટાઇપ લખી સર્ચ",
+    **dict.fromkeys(
+        ("run_command", "click", "type_text", "type_and_enter", "open_website", "play_youtube", "open_file"),
+        _GOING,
+    ),
     "look_at_window": "look see देख જોઈ",
     "remember": "remember save याद रख યાદ રાખ રાખી",
 }
+# Before something dangerous, only the words for exactly this count.
+_EXACTLY = {
+    "run_command": "run start चला चलाओ चलाइए रन स्टार्ट ચલાવ ચલાવી ચલાવો રન સ્ટાર્ટ",
+    "click": "click press क्लिक दबा दबाओ દબાવ દબાવી ક્લિક",
+    "type_text": "type टाइप लिख लिखो ટાઇપ લખ લખી",
+    "type_and_enter": "type enter टाइप लिख लिखो ટાઇપ લખ લખી",
+    "open_website": "open खोल खोलो खोलिए ओपन ખોલ ખોલી ખોલો ઓપન",
+}
+# A button or a box where Enter sends something has its own words. People say them in their own language.
+_BUTTONS = {
+    ("send", "भेज", "મોકલ"): "send भेज भेजो મોકલ મોકલી મોકલો સેન્ડ सेंड",
+    ("buy", "pay", "order", "purchase", "खरीद", "ખરીદ"):
+        "buy pay order खरीद खरीदो पे ऑर्डर ખરીદ ખરીદી પે ઓર્ડર",
+    ("post", "publish", "share", "पोस्ट", "પોસ્ટ"): "post share पोस्ट शेयर પોસ્ટ શેર",
+}  # fmt: skip
 # Once, when RT did not understand the answer.
 ASK_AGAIN = {
     "en": "Sorry, was that a yes? Say: yes, do it. Or say no.",
@@ -207,16 +258,33 @@ def _details(args: dict[str, Any], language: str) -> dict[str, tuple[str, bool]]
 
 def doing(question: Approval) -> str:
     """List the words with which people name this action when they agree, as in "yes, close it"."""
-    return _DOING.get(str(question.args.get("action")) if question.tool == "power" else question.tool, "")
+    if question.tool == "power":
+        return _DOING.get(str(question.args.get("action")), "")
+    words = [(question.dangerous and _EXACTLY.get(question.tool)) or _DOING.get(question.tool, "")]
+    if question.tool == "type_and_enter":
+        words.append(_BUTTONS["send", "भेज", "મોકલ"])
+    if question.tool == "click":
+        name = plain(str(question.args.get("control", "")))
+        words += [said for names, said in _BUTTONS.items() if name.startswith(names)]
+        if name.startswith(("delete", "remove", "हटा", "मिटा", "ડિલીટ", "કાઢ")):
+            words.append(_DOING["delete_file"])
+        if len(name.split()) <= 3:  # A longer name could be a whole sentence, chosen by a page.
+            words.append(name)
+    return " ".join(words)
 
 
 def spoken_question(question: Approval, language: str) -> str:
     """Write everything RT says before it waits for a yes or a no."""
     details = _details(question.args, language)
+    outside = question.reason == "after_untrusted_text"
     sentence = WANTS.get(question.tool, {}).get(language, "")
+    if question.tool == "run_command" and outside:
+        sentence = A_COMMAND[language]
     used = {name for name in details if f"{{{name}}}" in sentence}
-    # Said in full only if every detail has its place in the sentence and is short enough to follow.
-    complete = used == set(details) and all(details[name][1] for name in used)
+    # Said in full only if every detail has its place in the sentence and is short enough to follow. What is
+    # empty or off needs no words.
+    told = {name for name in details if question.args[name]}
+    complete = told <= used and all(details[name][1] for name in used)
     try:
         wants = sentence.format(**{name: words for name, (words, _) in details.items()})
     except KeyError:  # The action came without a detail that the sentence needs.
@@ -228,7 +296,8 @@ def spoken_question(question: Approval, language: str) -> str:
         values = [words if len(given) == 1 else f"{name} {words}" for name, words in given.items()]
         name = question.tool.replace("_", " ")
         wants = ANYTHING[language].format(f"{name}: {', '.join(values)}" if values else name)
-    warning = READ_OUTSIDE_TEXT[language] if question.reason == "after_untrusted_text" else ""
-    ask = ASK_WHOLE_TASK if question.whole_task else ASK
+    warning = READ_OUTSIDE_TEXT[language] if outside and question.dangerous else ""
+    complete = complete or not question.dangerous
+    ask = ASK_FOR_CLICK if question.by_click else ASK_WHOLE_TASK if question.whole_task else ASK
     parts = [wants, warning, "" if complete else MORE_ON_SCREEN[language], ask[language]]
     return " ".join(filter(None, parts))

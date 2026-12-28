@@ -28,6 +28,10 @@ const REASONS: Record<Question['reason'], string> = {
   overheard: 'In an open conversation RT also hears other people, a TV or a video. So check that this came from you.',
 }
 
+/** The reason if the action is harmless. RT asks only because of the setting, so the user should know of it. */
+const STEP_BY_STEP =
+  'RT asks before every step now. If that is too often, turn on “Only ask before dangerous actions” in Settings.'
+
 interface ApprovalProps {
   question: Question
   others: number // How many more questions are waiting after this one.
@@ -103,7 +107,14 @@ export function Approval({ question, others, listening, demo, groups, onAnswer, 
           </h2>
           {demo && <p className="mt-1 text-sm text-warn">Demo: nothing will really happen.</p>}
           {/* The label of the window is covered now, and the user must always know this. */}
-          {listening && <p className="mt-1 text-sm text-warn">Listening. Say “yes, do it” or “no”.</p>}
+          {listening && (
+            <p className="mt-1 text-sm text-warn">
+              Listening. {question.by_click ? 'You can say “no”.' : 'Say “yes, do it”, “हाँ, कर दो”, “હા, કરી દે” or “no”.'}
+            </p>
+          )}
+          {question.by_click && (
+            <p className="mt-1 text-sm text-warn">Only a click counts as a yes here. RT has opened something that could speak.</p>
+          )}
           {/* Up here and never scrolled away, because this yes is worth more than others. */}
           {question.whole_task && (
             <p id="ask-whole" className="mt-1.5 leading-snug compact:mt-1 compact:text-sm">
@@ -121,7 +132,9 @@ export function Approval({ question, others, listening, demo, groups, onAnswer, 
             <Exact tool={question.tool} args={args} />
           </div>
           <p id="ask-reason" className="mt-3 text-quiet compact:mt-2 compact:text-sm">
-            {REASONS[question.reason] ?? 'RT needs your permission for this action.'}
+            {question.dangerous || question.reason === 'overheard'
+              ? (REASONS[question.reason] ?? 'RT needs your permission for this action.')
+              : STEP_BY_STEP}
             {/* A note lasts, so the user must know that this yes counts for more than one moment. */}
             {question.tool === 'remember' && ' The AI then gets this note with every request from now on, without this warning.'}
           </p>
@@ -162,7 +175,8 @@ function Exact({ tool, args }: { tool: string; args: [string, unknown][] }) {
     <dl className="mt-2 flex flex-col gap-2 rounded-2xl bg-well p-4 font-exact compact:p-3 text-sm">
       <Row name="action" value={tool} />
       {args.map(([name, value]) => (
-        <Row key={name} name={name} value={typeof value === 'string' ? value : JSON.stringify(value, null, 2)} />
+        // What a command is for comes from the AI, and is not checked by anybody.
+        <Row key={name} name={name === 'purpose' ? "purpose, in the AI's words" : name} value={typeof value === 'string' ? value : JSON.stringify(value, null, 2)} />
       ))}
       {args.length === 0 && <p className="text-quiet">No other details.</p>}
     </dl>

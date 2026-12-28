@@ -206,7 +206,7 @@ def test_the_action_list_stays_short():
     from rt.tools import files, memory, screen, system, web
 
     assert files and memory and screen and system and web  # Importing them is what registers the actions.
-    assert len(json.dumps([describe(each) for each in TOOLS.values()])) < 15_000
+    assert len(json.dumps([describe(each) for each in TOOLS.values()])) < 16_000
     assert "title" not in TOOLS["set_volume"].schema() and ollama.ROOM >= 8192
 
 

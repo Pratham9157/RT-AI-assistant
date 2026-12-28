@@ -4,7 +4,14 @@ Why its own file: RT's fixed sentences, in app.py and brain/cannot.py, need the 
 the listener and app.py need the switching words.
 """
 
+import re
 import unicodedata
+
+# Speech to text sometimes writes two vowel signs or two nasal dots on one letter, as in "हांं". One is right.
+_TWICE = re.compile(
+    "([\u0901-\u0903])[\u0901-\u0903]+|([\u093e-\u094c])[\u093e-\u094c]+"
+    "|([\u0a81-\u0a83])[\u0a81-\u0a83]+|([\u0abe-\u0acc])[\u0abe-\u0acc]+"
+)
 
 # Said after the wake word, these begin and end an open conversation: "RT on" and "RT off". RT writes down
 # what it hears, so the same word can arrive in any of the three scripts, or misspelt.
@@ -43,6 +50,7 @@ def plain(text: str) -> str:
     text = unicodedata.normalize("NFD", text).replace("\u093c", "").replace("\u0abc", "")
     text = unicodedata.normalize("NFC", text).lower().replace("’", "'")
     text = text.replace("\u0901", "\u0902").replace("\u0a81", "\u0a82")
+    text = _TWICE.sub(lambda found: found[0][0], text)
     kept = "".join(c if c == "'" or unicodedata.category(c)[0] not in "PS" else " " for c in text)
     return " ".join(kept.split())
 

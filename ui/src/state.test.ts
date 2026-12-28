@@ -7,7 +7,7 @@ const event = (e: Exclude<RtEvent, Level>, now = 0): Input => ({ kind: 'event', 
 const open: Input = { kind: 'connection', connection: 'open', retryAt: null }
 const lost: Input = { kind: 'connection', connection: 'lost', retryAt: 500 }
 const running: Action = { type: 'action', id: 'a', tool: 'open_app', args: { name: 'chrome' }, status: 'running', result: '' }
-const question: Approval = { type: 'approval', id: 'q', tool: 'delete_file', args: {}, reason: 'risky', whole_task: false, expires_in: 30 }
+const question: Approval = { type: 'approval', id: 'q', tool: 'delete_file', args: {}, reason: 'risky', dangerous: true, by_click: false, whole_task: false, expires_in: 30 }
 
 const which: Choice = { type: 'choice', id: 'w', question: 'Which account?', choices: ['Home', 'Work'], outside_text: false, expires_in: 180 }
 

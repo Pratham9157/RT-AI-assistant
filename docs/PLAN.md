@@ -74,6 +74,7 @@ rt/            Python core
   tools/       system, windows, files, web, screen, memory
   app.py       decides what happens when
   safety.py    the gate every action passes through
+  danger.py    says which actions are dangerous
   notebook.py  keeps notes and reminders
   server.py    local server between the core and the window
   page/        the finished window, built from ui/ and not in Git
@@ -107,6 +108,22 @@ explicitly settle personal use of this kind, so check the current terms at
    work asks by itself.
    One exception: notes and reminders are deleted without a question. RT then repeats their full
    text, so a mistake can be put right.
+   - **The user chooses how often RT asks.** At first it asks before every step that this list names. With "Only ask before
+     dangerous actions" in Settings, it does the harmless ones at once. `rt/danger.py` draws the line, by looking at the action, at
+     the button or box as Windows reports it, and at what RT has read. The AI has no say in it, and no action to change the setting.
+
+     | Always asks | Runs at once with the setting |
+     |---|---|
+     | Deleting a file, sorting a folder, every command, shutting down and restarting | Sleep |
+     | Buttons such as Send, Buy, Delete, Install, Join, "Don't save" or "Cancel subscription", in three languages. Prices. Buttons without a name or in another alphabet | Other buttons, such as Play, Next or a search result |
+     | Every click on a page for signing in, in Explorer and in Windows' search, and on the browser's own buttons | The browser's Back, Reload and New tab |
+     | Enter in a chat, a form, a terminal, the address bar, Windows' search and apps that RT does not know | Enter in a search box of a website or of a known app, such as Spotify |
+     | After RT read something private: typing into a website that is not well known. Always: typing in a terminal | Other typing, and words that the user said themselves |
+     | After RT read outside text: addresses that could carry something away, giving a file another type, moving a whole folder, notes and reminders, and creating a web page | Well-known websites without extras, addresses that the user said, or that stood in the text before RT wrote anything itself |
+
+     Where RT plays music and videos, only the first word of a button counts, because the rest is a title: "Play Send My Love".
+   - **A video cannot say yes.** If RT, after reading outside text, opened or played something without asking, a dangerous
+     question in the same request needs a click. The window and RT's voice say so.
    - **A no ends it.** The AI gets no more actions in that request, so it cannot try another way and ask again.
      If the user says more than no, as in "no, the other one", that is a new order and the AI goes on with it.
      When the user asks for the same thing later, or says "I allow it, do it", RT asks once more.
@@ -123,7 +140,10 @@ explicitly settle personal use of this kind, so check the current terms at
    never decides whether the user agreed. A spoken yes is made of at least two words from the list, such as
    "yes, do it", "I give you permission" or "હા, કરી દો". After a single "yes" or "okay" RT asks "Really?", and
    then a second one counts. The words of the action itself count too, but only those of the action RT asks about: "yes, close it"
-   allows closing and nothing else. Any "no" is enough at once.
+   allows closing and nothing else. Any "no" is enough at once. Before something dangerous only the words for exactly that
+   count, because "ok, show me" is what people say when RT asks them to look at the screen. And "hurry up" (जल्दी करो) needs a "yes" with it.
+   - **For something harmless, a short "હા", "हाँ" or "yes" is enough,** and a clear yes may also interrupt the question. RT only asks
+     there because the setting is off.
    - If RT does not understand the answer, it says so once and then only listens. It never repeats its question
      again and again.
    - Every question can be answered by voice, if the request was also spoken or an open conversation is on, and
@@ -132,11 +152,13 @@ explicitly settle personal use of this kind, so check the current terms at
      "Really?", so that they need not listen to everything twice. But if RT has read outside text, it says the whole
      question once more, because the user must hear that this text may be behind it.
    - `rt/questions.py` writes what RT says, and not the AI. It names what matters: the file with its
-     folders, the real website, or the beginning of the command. If that is not everything, RT adds that the
-     details are on the screen. If RT has read a web page, file or window before, it says that too, because
-     that text could have tried to trick it.
-   - RT writes one sound in up to three languages. A "no" counts in any of them. A "yes" does not count if one of
-     them has a question mark, or if the likeliest one is a longer sentence.
+     folders, or the real website. Before something dangerous it adds that the details are on the screen, if there are more. If RT
+     has read a web page, file or window before, it says that too, because that text could have tried to trick it.
+   - Nobody can judge a command by ear, so RT does not read it aloud. It says what the command is for, in the AI's words, and the window
+     shows all of it. After outside text RT leaves these words out, because that text could have chosen them.
+   - RT writes one sound in up to three languages. A "no" counts in any of them. A "yes" does not count if the likeliest one is
+     a longer sentence, or a question. To an English ear, "હા, કરી દે" sounds like "How c they they?", so nonsense with a question
+     mark does not spoil a yes. But if one of them really asks something, such as "do it?", RT asks once more.
    - Typed text never answers a question. While the PC is locked, RT ignores voices and asks nothing aloud.
 4. **Outside text is not trusted.** After RT reads a web page, file or screen, actions
    that change something or use the internet ask first, for the rest of that request. RT then forgets that
@@ -158,7 +180,7 @@ explicitly settle personal use of this kind, so check the current terms at
 9. **The AI cannot change RT itself.** It has no action for settings, keys, wake words or routines,
    and it can never read, click or type in RT's own window. Otherwise it could press
    "yes" on its own questions.
-10. **Using the screen is exact.** Clicking and typing always ask, apart from the next steps of a task (rule 2).
+10. **Using the screen is exact.** Clicking and typing ask, apart from the next steps of a task and what the setting allows (rule 2).
     One exception: to stay in the same browser tab, RT puts an address into the browser's own address bar and
     presses Enter there. That is the same as `open_website`, and passes the same checks. RT sets the whole address at
     once, and sends Enter only to that window, while the bar has the cursor and holds exactly this address.
@@ -182,11 +204,11 @@ explicitly settle personal use of this kind, so check the current terms at
 |---|---|---|
 | Requests, results, and pages, files and windows RT read | The AI in use. If it fails, the next one with a key | Save no keys, and use only Ollama |
 | Your notes and routines, and the newest reminders that rang until you put them away, with every request | The same | The same, or delete them in the window |
-| A picture of a window, after you said yes to it | The first AI in your order that can see. If it fails, the next one | Leave "Let RT see windows" off, as it is at first |
+| A picture of a window, after you said yes to it, or without a question if RT may ask only before dangerous actions | The first AI in your order that can see. If it fails, the next one | Leave "Let RT see windows" off, as it is at first |
 | Speech after waking, only while the speech models are being downloaded or do not work. Never the sound of the wake word, nor an open conversation, except for what follows the wake word there | Groq or Gemini, if a key is saved | Save no key |
 | The text of what RT understood in an open conversation, also if somebody else said it | The AI in use, as a request | Say "RT off" when you talk to others |
 | The text of spoken replies and reminders | Microsoft's online voices, or Sarvam in India if you chose one of its voices and saved a key. If Sarvam fails, Microsoft gets the text too | Turn off spoken replies |
-| Searches, and requests for pages and videos, also with the Browser and YouTube buttons of the dock | Google, YouTube and the website you ask about | Do not ask RT to use the web, and do not press those two |
+| Searches, and requests for pages and videos, also with the Browser and YouTube buttons of the dock | Google, YouTube, Spotify and the website you ask about | Do not ask RT to use the web, and do not press those two |
 | Requests for the speech models, once | alphacephei.com and huggingface.co | Start RT with `--text-only` |
 
 Google may use what is sent on Gemini's free tier to improve its products. Sarvam's privacy policy says the same about
@@ -226,7 +248,12 @@ own servers, and RT skips those.
 - When an app is not found, RT gives the AI the names of similar installed apps. A program
   with a misleading name could try to influence the AI, but it is already on the PC.
 - A command the user approves can do anything the user can, such as reading saved keys. That is
-  why the question shows the complete command.
+  why the window shows the complete command. Who only listens hears what it is for, in the AI's words, and has to trust them.
+- With "Only ask before dangerous actions", RT judges a button by its name. A website can give a button that sends something
+  a harmless name. A page that tricks the AI can also choose a video, open a well-known website, or press harmless
+  buttons. If a page lists many addresses of its own, the one that RT opens can tell its owner a little, such as one digit.
+  The window shows each step, and "stop" ends it. This is why the setting is off at first.
+- Some harmless names look serious, such as a website's link called "Sign of the times". Then RT asks once too often.
 - RT recognises a password that was made visible only by the name of its box. If the box has
   another name, such as "Code", the AI can read it.
 - Some boxes react to single letters, for example a yes-or-no question in a terminal. There,
@@ -386,6 +413,8 @@ at the right moment, and sees windows it cannot read. Everything in sections 1 t
 | 22 | Set a timer of a few seconds, and hear by voice that it is over | Tests with a pretend clock, and a real AI |
 | 23 | Interrupt RT while it speaks | Recordings of real people over RT's own voice, mixed as in a pretend room |
 | 24 | Stay in the same browser tab | Real browsers on an invisible desktop |
+| 25 | Be asked only before something dangerous, and have a song played on Spotify without a question | Tests of every action, and a real AI with a pretend PC |
+| 26 | Say yes in Hindi and Gujarati as people really do | Computer voices for the yes, and recordings of real people for everything that is none |
 
 **Still to be tried by hand, by the owner:** the sound and the voice of a reminder on the real PC (11), saying
 the name of a routine aloud (12), pictures of a game, and pictures with Gemini, Groq, Grok or Ollama (13),
@@ -421,7 +450,8 @@ These continue the list in section 4.
     PC is locked, RT only says that there is a reminder, not what it says. A reminder that rings during
     a question does not move the window.
 15. **Only the user writes routines,** in the window. Each step passes the safety gate as usual.
-16. **Pictures are off until the user turns them on, and RT then asks each time.** The question shows the
+16. **Pictures are off until the user turns them on, and RT then asks each time,** unless it may ask only before
+    dangerous actions. The question shows the
     window that Windows found, because the AI could choose a wrong one. RT takes a picture of that window
     only, never of its own, and not while Windows sees a password box in it. The answer names the AI that
     saw the picture, and counts as outside text. RT never clicks at a place it only saw in a picture.
