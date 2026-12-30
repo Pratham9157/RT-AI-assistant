@@ -82,7 +82,6 @@ ui/            React window
 install.ps1    installs, updates and removes RT for one user
 tests/         automated tests
 docs/          plan, dev log, decisions
-.claude/agents the development council
 ```
 
 ## 3. AI brain and fallback order
@@ -347,7 +346,7 @@ computer-generated voices. The owner's own voice, microphone and room still need
 ## 7. The development council
 
 Each agent owns its own folders, so two agents never edit the same file at once.
-Definitions are in `.claude/agents/`.
+Their definitions stay on the owner's PC, because nobody needs them to use or change RT.
 
 | Agent | Owns | Main skills |
 |---|---|---|

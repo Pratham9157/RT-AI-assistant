@@ -1022,3 +1022,13 @@ Hindi and Gujarati, spoken by computer voices, 88 were lost. Now 6 are.
   wrote down from recordings of about 300 real people counts as a yes.
 - **Not checked:** the real Spotify app and real Chrome profiles, because the tests must not open anything on the owner's screen.
   A yes in the owner's own voice. And whether every website calls its buttons what RT expects.
+
+## 40. Published on GitHub: 2026-12-30
+
+| File | What changed | Why |
+|---|---|---|
+| `.gitignore`, `.gitattributes` | More kinds of secret files are left out, and so are the tools for AI agents (`.claude/`, `CLAUDE.md`) | Only what people need to use or change RT is published |
+| `README.md` | A list of all features, how API keys are kept, the real address, and installing without a release | There is no release yet |
+| `docs/PLAN.md` | No longer points to files that are not published | |
+
+- **Checked:** all files and the whole Git history were searched for the usual forms of API keys. There are none.

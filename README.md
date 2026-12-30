@@ -1,4 +1,6 @@
-# RT
+# RT: AI assistant for Windows
+
+[![Checks](https://github.com/Pratham9157/RT-AI-assisstent/actions/workflows/checks.yml/badge.svg)](https://github.com/Pratham9157/RT-AI-assisstent/actions/workflows/checks.yml)
 
 A voice and text assistant that controls a Windows PC. You can talk or type to it in **Hindi, Gujarati and English**, and it answers in the same language. The window itself and its error messages are in English.
 
@@ -25,11 +27,50 @@ A voice and text assistant that controls a Windows PC. You can talk or type to i
 
 > **RT is young.** It has been tested with recordings of real people, computer-made voices, test windows and pretend actions, and barely in daily use. Groq, Gemini and Grok have not been tried with real keys. Start with harmless requests.
 
+**Contents:** [Features](#features) · [Install](#install) · [Choose an AI](#choose-an-ai) · [Talk to it](#talk-to-it) · [Your conversation](#your-conversation) · [Guide it](#guide-it) · [Notes, reminders, routines](#let-it-remember-and-remind-you) · [Let it see](#let-it-see) · [The window](#use-your-hands-too) · [Safety](#safety) · [Your keys](#your-api-keys) · [For developers](#for-developers) · [Licence](#licence)
+
+## Features
+
+**Voice and language**
+- Hindi, Gujarati and English, also mixed in one sentence, with answers in the language you used
+- Speech is turned into text on your own PC, without a key
+- A wake word: "RT", another word you type, or any word recorded in your own voice
+- Open conversation with "RT on" and "RT off", and you can interrupt RT while it speaks
+- Ten voices: six from Microsoft without a key, and four Indian ones from Sarvam with your own key
+- Works from any app with **Ctrl + Win + R**, or by typing only
+
+**Control of your PC**
+- **Apps and windows:** open, close, focus and arrange them, and open pages of Windows Settings
+- **Sound and screen:** volume, mute, brightness, music keys and screenshots
+- **System:** battery, processor and memory, lock, sleep, restart, shut down, and cancel a shutdown
+- **Files:** find, read, open, create, copy, move, rename, delete to the Recycle Bin, and sort a messy folder after a preview
+- **Browser:** search, open and read websites, play YouTube videos, go back, scroll, close tabs, and use a chosen browser profile
+- **Spotify:** find and play a song in the app
+- **Other apps:** read the text of a window, click, type and scroll, or look at a picture of it if you allow that
+- **Commands:** run a PowerShell command, always after asking you
+
+**Memory and planning**
+- Notes, timers, and reminders that repeat daily, on weekdays or weekly
+- Routines: one phrase for several steps
+- Follow-up requests such as "the second one" or "louder"
+
+**AI of your choice**
+- Gemini, Groq, Grok, Ollama (on your PC) and Claude Code, in your order, with the next one stepping in when one fails
+
+**Safety**
+- Asks before risky actions, by voice or on screen, and no answer means no
+- Can be set to ask only before dangerous actions
+- Says plainly what it cannot do, and why
+
+**The window**
+- A living cloud of grains that shows what RT is doing, three sets of colours, and a small size that stays in a corner
+- Volume, brightness, music and quick buttons that work without any AI
+
 ## Install
 
 You need Windows 10 or 11 on an ordinary (x64) PC.
 
-1. **Get RT.** On this project's *Releases* page, download the newest `RT-v….zip` and unpack it. The files called "Source code" lack the finished window. If you use one of them, or **Code > Download ZIP**, also install [Node.js](https://nodejs.org/) 22 or newer, which builds the window.
+1. **Get RT.** Install [Node.js](https://nodejs.org/) 22 or newer, which builds the window. Then choose **Code > Download ZIP** on this page and unpack it. If the [Releases](https://github.com/Pratham9157/RT-AI-assisstent/releases) page has an `RT-v….zip`, you can take that instead. It contains the finished window and needs no Node.js.
 2. **Double-click `install.cmd`.** Windows may warn you, because the file comes from the internet and is not signed. The script is short and commented, so you can read [install.ps1](install.ps1) first.
 3. **Open the Start menu** and type "RT assistant".
 
@@ -142,6 +183,12 @@ An assistant that controls a PC needs strict limits. The AI can only ask for one
 
 Your requests, and whatever RT reads for them, go to the AI that answers. If it fails, the next one you set up gets them. Spoken replies use the online service of the voice you chose. [What leaves the PC](docs/PLAN.md#what-leaves-the-pc) lists everything and how to turn it off.
 
+## Your API keys
+
+- Enter keys only in RT's **Settings**. RT keeps them in Windows Credential Manager, never in a file, and this repository contains none.
+- Settings, notes and reminders are kept outside the project folder, so they cannot be published with the code by accident.
+- If you change the code, never write a key into it. `.gitignore` leaves out common secret files such as `.env` and `*.key`, but it cannot find a key inside a source file.
+
 ## For developers
 
 ```
@@ -164,8 +211,8 @@ To understand the code, start with [the plan](docs/PLAN.md), then read [the deve
 **Start RT from the code**, so your changes work without installing. You need Python 3.12 or newer and Node.js 22 or newer.
 
 ```powershell
-git clone <address of this repository>
-cd <the new folder>
+git clone https://github.com/Pratham9157/RT-AI-assisstent.git
+cd RT-AI-assisstent
 py -m venv .venv
 .venv\Scripts\python -m pip install -c constraints.txt -e ".[dev]"
 
@@ -213,7 +260,7 @@ Then add it to the table in `tests/test_tools_risk.py`. That test fails until yo
 
 **Write for learners.** Each file starts with why it exists, and each function says what it does. The checks enforce this for Python.
 
-RT was built with AI coding agents. Their roles are in `.claude/agents/`, and they used the [Ponytail](https://github.com/DietrichGebert/ponytail), [Graphify](https://github.com/Graphify-Labs/graphify) and [Agent Skills](https://github.com/addyosmani/agent-skills) skills. You do not need any of them to use or change RT.
+RT was built with AI coding agents. They used the [Ponytail](https://github.com/DietrichGebert/ponytail), [Graphify](https://github.com/Graphify-Labs/graphify) and [Agent Skills](https://github.com/addyosmani/agent-skills) skills. You do not need any of them to use or change RT.
 
 ## Licence
 

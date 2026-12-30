@@ -1,21 +1,46 @@
-# Secrets and personal data: never publish
+# Secrets: never publish. RT itself keeps API keys in Windows Credential Manager, not in files.
 .env
+.env.*
+!.env.example
 *.key
+*.pem
+*.pfx
+*.p12
+credentials*.json
+secrets*.json
+
+# Personal data
 /data/
+*.log
 
-# Third-party skills and local tool settings: installed separately, see README
-.claude/*
-!.claude/agents/
-!.claude/tools/
+# Tools for developing with AI agents: personal, and not needed to use or change RT
+/.claude/
+/CLAUDE.md
+/graphify-out/
 
-# Built or downloaded files
+# Python
 .venv/
+venv/
 __pycache__/
-*.pyc
+*.py[cod]
+*.egg-info/
+/build/
+dist/
 .pytest_cache/
 .ruff_cache/
+.coverage
+
+# The window: libraries, and the finished page that is built from ui/
 node_modules/
-dist/
+*.tsbuildinfo
 /rt/page/
+
+# Speech models that RT downloads
 /models/
-/graphify-out/
+
+# Files of Windows and editors
+Thumbs.db
+Desktop.ini
+.DS_Store
+.vscode/
+.idea/
