@@ -1612,6 +1612,11 @@ def said(parts):
     return [entry.removeprefix("say ") for entry in parts.log if entry.startswith("say ")]
 
 
+def last_state(parts):
+    """The state the window shows. News about the notebook can arrive before or after it."""
+    return [event for event in parts.events if isinstance(event, StateChanged)][-1]
+
+
 def test_a_reminder_rings():
     """The window comes forward and knows it, and RT makes a sound and says it in its language."""
 
@@ -1623,7 +1628,7 @@ def test_a_reminder_rings():
     assert parts.log == ["chime", "say સાંભળો, મીરાને ફોન કરો"]
     shown = [event for event in parts.events if isinstance(event, NotebookShown)]
     assert shown[-1].reminders[0].rang
-    assert parts.events[-1] == StateChanged(state="idle")
+    assert last_state(parts) == StateChanged(state="idle")
 
 
 def test_a_missed_reminder_says_so():
@@ -1672,7 +1677,7 @@ def test_a_reminder_does_not_wait_for_a_long_request():
         await ring(app, parts, "A")
         await asyncio.wait_for(app._reminding, 2)
         assert parts.log == ["handle slow", "chime", "say Hey, A"]
-        assert parts.events[-1] == StateChanged(state="idle")  # What it was before.
+        assert last_state(parts) == StateChanged(state="idle")  # What it was before.
         app._hearing = True
         await ring(app, parts, "B", "C")
         for reminder in parts.book.reminders:
