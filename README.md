@@ -1,6 +1,6 @@
 # RT: AI assistant for Windows
 
-[![Checks](https://github.com/Pratham9157/RT-AI-assisstent/actions/workflows/checks.yml/badge.svg)](https://github.com/Pratham9157/RT-AI-assisstent/actions/workflows/checks.yml)
+[![Checks](https://github.com/Pratham9157/RT-AI-assistant/actions/workflows/checks.yml/badge.svg)](https://github.com/Pratham9157/RT-AI-assistant/actions/workflows/checks.yml)
 
 A voice and text assistant that controls a Windows PC. You can talk or type to it in **Hindi, Gujarati and English**, and it answers in the same language. The window itself and its error messages are in English.
 
@@ -70,7 +70,7 @@ A voice and text assistant that controls a Windows PC. You can talk or type to i
 
 You need Windows 10 or 11 on an ordinary (x64) PC.
 
-1. **Get RT.** Install [Node.js](https://nodejs.org/) 22 or newer, which builds the window. Then choose **Code > Download ZIP** on this page and unpack it. If the [Releases](https://github.com/Pratham9157/RT-AI-assisstent/releases) page has an `RT-v….zip`, you can take that instead. It contains the finished window and needs no Node.js.
+1. **Get RT.** On the [Releases](https://github.com/Pratham9157/RT-AI-assistant/releases/latest) page, download `RT-v1.0.0.zip` (or a newer one) and unpack it. The files called "Source code" lack the finished window. If you use one of them, or **Code > Download ZIP**, also install [Node.js](https://nodejs.org/) 22 or newer, which builds the window.
 2. **Double-click `install.cmd`.** Windows may warn you, because the file comes from the internet and is not signed. The script is short and commented, so you can read [install.ps1](install.ps1) first.
 3. **Open the Start menu** and type "RT assistant".
 
@@ -211,8 +211,8 @@ To understand the code, start with [the plan](docs/PLAN.md), then read [the deve
 **Start RT from the code**, so your changes work without installing. You need Python 3.12 or newer and Node.js 22 or newer.
 
 ```powershell
-git clone https://github.com/Pratham9157/RT-AI-assisstent.git
-cd RT-AI-assisstent
+git clone https://github.com/Pratham9157/RT-AI-assistant.git
+cd RT-AI-assistant
 py -m venv .venv
 .venv\Scripts\python -m pip install -c constraints.txt -e ".[dev]"
 

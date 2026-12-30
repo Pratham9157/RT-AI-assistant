@@ -1033,3 +1033,12 @@ Hindi and Gujarati, spoken by computer voices, 88 were lost. Now 6 are.
 | `tests/test_app.py` | Two tests about reminders look at the last state, not at the last message | With the newest Python, news about the notebook can arrive after the state. That makes no difference to the window |
 
 - **Checked:** all files and the whole Git history were searched for the usual forms of API keys. There are none.
+
+## 41. Version 1.0.0: 2026-12-30
+
+| File | What changed | Why |
+|---|---|---|
+| `pyproject.toml` | Version 1.0.0. RT does the same as 0.6.0 | The first version that is published for others |
+| `README.md` | The new address `RT-AI-assistant`, and installing from the release | The first name had a spelling mistake, and now there is a release |
+
+- **How it is packed:** GitHub builds the window and puts it into `RT-v1.0.0.zip` with the program, so nobody needs Node.js to install it.
