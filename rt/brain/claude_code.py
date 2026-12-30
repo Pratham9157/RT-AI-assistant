@@ -270,6 +270,10 @@ class ClaudeCode:
             if process.returncode is None:
                 process.kill()
                 await process.wait()
+            if self._waiting:
+                # Let the next program finish starting, which takes milliseconds. If RT was closed in that
+                # moment, Python 3.12 waited for ever for a program that it had only half started.
+                await asyncio.wait({self._waiting[1]})
 
     @staticmethod
     async def _result(process: asyncio.subprocess.Process) -> dict[str, Any]:

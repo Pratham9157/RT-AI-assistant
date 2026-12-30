@@ -1038,7 +1038,8 @@ Hindi and Gujarati, spoken by computer voices, 88 were lost. Now 6 are.
 
 | File | What changed | Why |
 |---|---|---|
-| `pyproject.toml` | Version 1.0.0. RT does the same as 0.6.0 | The first version that is published for others |
+| `pyproject.toml` | Version 1.0.0. RT does the same as 0.6.0, except for the repair below | The first version that is published for others |
+| `rt/brain/claude_code.py` | After each answer, RT lets the next Claude Code finish starting | With Python 3.12, RT could hang if it was closed in the milliseconds while that program started. GitHub's checks found it |
 | `README.md` | The new address `RT-AI-assistant`, and installing from the release | The first name had a spelling mistake, and now there is a release |
 
 - **How it is packed:** GitHub builds the window and puts it into `RT-v1.0.0.zip` with the program, so nobody needs Node.js to install it.
